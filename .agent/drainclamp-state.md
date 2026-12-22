@@ -1,4 +1,4 @@
-<!-- drainclamp-build: state; schema=1; generation=262 -->
+<!-- drainclamp-build: state; schema=1; generation=263 -->
 # DrainClamp state
 
 <!-- DC:ARCH -->
@@ -164,7 +164,6 @@ Installing and removing Options+ (Claude default, 2026-12-23; advice skip: cover
 <!-- /DC:VERIFY -->
 
 <!-- DC:LOG -->
-- 2026-11-11T02:29:38+00:00 4a73fc92 m65 released as 1.1.54; config backed up (config.backup-20261111-before-m65.json); live check open: red pulse at threshold, green on charger, glyphs on screen
 - 2026-11-11T04:28:19+00:00 2854e234 m64+m65 live check passed (user): red pulse at threshold, green on charger, battery glyphs on screen; both done
 - 2026-11-19T02:14:38+00:00 1855785e m66 Galaxy Buds4 Pro released as 1.1.57 (898482a): module, tray submenu, Settings page; 2658 tests; config backed up as config.backup-20261119-before-m66.json; live check open (see personal/galaxy-buds-control)
 - 2026-11-19T02:47:42+00:00 40f4c924 m67 opened and merged (8b8acb6, 6e0d678): Buds read-only info (206 cycles, 118 multipoint, ESU[24] NC strength appended to catalog, siren 222 confirmed by fixtures); 2675 tests; releasing 1.1.58
@@ -184,4 +183,5 @@ Installing and removing Options+ (Claude default, 2026-12-23; advice skip: cover
 - 2026-12-22T20:59:04+00:00 69ed578b m72 facts read on the PC: Options+ 3.10.1050079 is installed, its service Stopped and Disabled; the registered uninstaller is logioptionsplus_updater.exe --uninstall --full --shadow with no silent entry; winget Logitech.OptionsPlus installs with /quiet, asks for admin itself, and its unversioned download makes a hash mismatch likely after a Logitech release; Options+ installs the plug-in service from its own depot. The old Update firmware script force-ends Options+ when its window closes, which could hit a running firmware update
 - 2026-12-22T21:02:21+00:00 63d7c912 m72 plan read by the coordinator (2026-12-23, within limits) and approved on the user's words "You have full control over all non destructive decisions"; five additions put in first (an outside updater at step 2, battery warning, reopening mid-install, uninstall path check, one Settings window). Next c1
 - 2026-12-22T21:25:05+00:00 0c38e0d5 m72 c1 (d8b2f6a): engine contract for firmware history, update record and status fields; e16 fixed; 2848 tests pass, build clean. Next c2, the tray part. For its builder: FirmwareHistoryStore calls can wait up to 300 ms, so never on the UI or hook thread; an unreadable update record loads as step Unknown with times of now. dc_verify needs the --record route (steps in plans/m70.md, notes for the lead). Nothing pushed yet: the branch goes up after Gate 6
+- 2026-12-22T21:48:29+00:00 c8df817e m72 c2 (9903473): the tray publishes read time, change date and previous version, retries a failed read on the battery timer, says once at start when a firmware update was left unfinished, and calls itself let go only when both device sessions are closed; e17 fixed (a config file held for a moment lost the save or read as defaults); 2886 tests pass, build clean. t11 stays on the list: BatteryHistory writes on the UI thread, so it needs its own approach. Next c3; the builder brief with the settled details is .agent/plans/m72-c3-brief.md
 <!-- /DC:LOG -->
