@@ -92,7 +92,7 @@ public static class OptionsPlusState
     }
 
     /// <summary>Service start type 4 = Disabled (no service at all counts as disabled).</summary>
-    private static bool ServiceDisabled()
+    public static bool ServiceDisabled()
     {
         using RegistryKey? key = Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Services\{ServiceName}");
         return key?.GetValue("Start") is not int start || start == 4;
