@@ -96,8 +96,7 @@ public sealed class LogiMouse : LogiDeviceBase, ILogiMouse
             torque = _torqueDesired; force = _forceDesired; haptic = _hapticDesired;
         }
         if (thumb) lock (State) _thumbApplied = true; // before the write: one cancelled on the wire must still be undone
-        if (!await WriteThumbAsync(s, thumb, invert, ct).ConfigureAwait(false)) lock (State) _thumbApplied = false;
-        else
+        if (await WriteThumbAsync(s, thumb, invert, ct).ConfigureAwait(false)) // unanswered: what the wheel holds is unknown, so the undo stays due
         {
             if (!thumb) lock (State) _thumbApplied = false;
             await ReadThumbCapsAsync(s, ct).ConfigureAwait(false); // only when the wheel answered: no extra wait on a device without 0x2150
@@ -561,6 +560,14 @@ public sealed class LogiMouse : LogiDeviceBase, ILogiMouse
             {
                 lock (State) _thumbDesired = diverted;
                 return false;
+            }
+            lock (State)
+            {
+                if (_thumbOther == 1) // another program has the wheel: its events reach us too, and an app switch must not take it away
+                {
+                    _thumbDesired = diverted;
+                    return true;
+                }
             }
             if (!await WriteThumbAsync(s, diverted, invert, ct).ConfigureAwait(false)) return false;
             lock (State) { _thumbDesired = diverted; _thumbApplied = diverted; }

@@ -1070,15 +1070,18 @@ public sealed class TrayApplication : IDisposable
         }
     }
 
+    /// <summary>Another program talks to the mouse or keyboard: look for Options+ now, not at the next 30 s check. Any thread.</summary>
+    public void CheckOptionsPlusNow() => Post(() => EvaluateGuard(now: true));
+
     /// <summary>Probes Options+ and follows it: the guard starts, stops or restarts the engines; the tray shows it.</summary>
-    private void EvaluateGuard()
+    private void EvaluateGuard(bool now = false)
     {
         if (_guard is null || _disposed)
         {
             return;
         }
 
-        GuardChange change = _guard.Evaluate();
+        GuardChange change = now ? _guard.EvaluateNow() : _guard.Evaluate();
         if (change != GuardChange.None)
         {
             _log.Info(TrayText.GuardLog(change));

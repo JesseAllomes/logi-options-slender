@@ -153,6 +153,24 @@ public sealed class OptionsPlusGuardTests
     }
 
     [Fact]
+    public void A_check_in_between_lets_go_at_once_but_never_shortens_the_wait_for_gone()
+    {
+        bool running = false;
+        int probes = 0;
+        var guard = new OptionsPlusGuard(() => { probes++; return running; }, () => { }, () => { }, () => { });
+        Assert.Equal(GuardChange.None, guard.EvaluateNow()); // the engines have not started: only a poll may start them
+        Assert.Equal(0, probes);
+        guard.Evaluate();
+        Assert.Equal(GuardChange.None, guard.EvaluateNow());
+        running = true;
+        Assert.Equal(GuardChange.LetGo, guard.EvaluateNow());
+        running = false;
+        for (int i = 0; i < 5; i++) Assert.Equal(GuardChange.None, guard.EvaluateNow());
+        Assert.Equal(GuardChange.None, guard.Evaluate());
+        Assert.Equal(GuardChange.TookBack, guard.Evaluate());
+    }
+
+    [Fact]
     public void Balloon_says_what_happened_and_fits_windows()
     {
         Assert.Equal("Logi Options+ is running, so Slender has let go of your mouse and keyboard. It takes them back by itself when you close it. "

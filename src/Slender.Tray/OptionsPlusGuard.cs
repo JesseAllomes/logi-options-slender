@@ -122,6 +122,12 @@ public sealed class OptionsPlusGuard : IDisposable
         return GuardChange.TookBack;
     }
 
+    /// <summary>
+    /// A check between two polls, because another program was seen talking to the devices. Only while Slender holds them: extra checks
+    /// while waiting for Options+ to go would cut the two-checks rule short.
+    /// </summary>
+    public GuardChange EvaluateNow() => Started && !Paused ? Evaluate() : GuardChange.None;
+
     /// <summary>Runs both sides: the mouse side failing must not leave the keyboard side undone.</summary>
     internal static void Both(Action mouseSide, Action keyboardSide, Action<Exception> onMouseError)
     {

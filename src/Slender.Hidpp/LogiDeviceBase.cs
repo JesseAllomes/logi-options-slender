@@ -75,7 +75,10 @@ public abstract class LogiDeviceBase : IDisposable
     private readonly HashSet<ushort> _appliedRawXy = []; // subset of _appliedDiverts whose divert also carries raw XY
     /// <summary>Under State: controls whose divert on the device may be ours. Added before the write, removed only when an undivert was accepted; this is what an undo covers.</summary>
     private readonly HashSet<ushort> _mayBeDiverted = [];
-    /// <summary>Under State: controls another program has diverted since our own last write; an undo leaves these alone.</summary>
+    /// <summary>
+    /// Under State: controls another program has diverted since our own last write. An undo and an app switch leave these alone; only a
+    /// full re-apply (a connect, a wake) takes them again.
+    /// </summary>
     private readonly HashSet<ushort> _takenByOther = [];
     private HashSet<ushort> _held = [];
     private volatile Session? _session;
@@ -88,6 +91,7 @@ public abstract class LogiDeviceBase : IDisposable
     private readonly NotificationLogLimiter _logLimiter;
     private long _lastApplyEnd = long.MinValue / 2;
     private int _reapplyPending;
+    private long _otherSeenAt = long.MinValue / 2; // reader thread only
     private readonly object _standLock = new();
     private volatile bool _standDown;
     private TaskCompletionSource? _resume;            // under _standLock: the loop waiting for TakeBack
@@ -504,6 +508,7 @@ public abstract class LogiDeviceBase : IDisposable
             {
                 _appliedDiverts.Clear();
                 _appliedRawXy.Clear();
+                _takenByOther.Clear();
                 ResetAppliedState();
                 desired = [.. _desiredDiverts];
                 rawWanted = [.. _desiredRawXy];
@@ -576,9 +581,10 @@ public abstract class LogiDeviceBase : IDisposable
             {
                 _desiredDiverts = wanted;
                 _desiredRawXy = rawWanted;
-                toUndivert = [.. _appliedDiverts.Where(c => !wanted.Contains(c))];
+                toUndivert = [.. _appliedDiverts.Where(c => !wanted.Contains(c) && !_takenByOther.Contains(c))];
                 // Also re-divert a control whose raw-XY state must change (plain <-> raw XY).
-                toDivert = [.. wanted.Where(c => !_appliedDiverts.Contains(c) || _appliedRawXy.Contains(c) != rawWanted.Contains(c))];
+                toDivert = [.. wanted.Where(c => !_takenByOther.Contains(c)
+                    && (!_appliedDiverts.Contains(c) || _appliedRawXy.Contains(c) != rawWanted.Contains(c)))];
             }
             var s = CurrentSession;
             if (s == null || !_connected) return;
@@ -678,6 +684,7 @@ public abstract class LogiDeviceBase : IDisposable
         if (msg.SwId != 0)
         {
             NoteOtherProgram(s, msg); // a reply to another program's request, never an event
+            RaiseOtherProgramSeen();
             return;
         }
         if (_standDown) return; // nothing may be sent in answer; ending the session releases what is held
@@ -693,6 +700,21 @@ public abstract class LogiDeviceBase : IDisposable
         else if (HandleBatteryEvent(s, msg)) { }
         else if (!HandleOtherNotification(s, msg))
             LogUnhandled(s, msg);
+    }
+
+    /// <summary>
+    /// Raised (reader thread, at most once a second) when another program talks to this device: Options+ may just have started, so the
+    /// tray looks at once instead of at its next check.
+    /// </summary>
+    public event EventHandler? OtherProgramSeen;
+
+    private void RaiseOtherProgramSeen()
+    {
+        long now = _options.Clock();
+        if (_standDown || now - _otherSeenAt < 1000) return;
+        _otherSeenAt = now;
+        try { OtherProgramSeen?.Invoke(this, EventArgs.Empty); }
+        catch (Exception ex) { Debug.WriteLine($"{Name} OtherProgramSeen handler threw: {ex.Message}"); }
     }
 
     /// <summary>

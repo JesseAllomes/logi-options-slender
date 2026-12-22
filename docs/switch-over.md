@@ -54,7 +54,7 @@ Rollback: re-run with all features, `-Keep analytics,flow,sso,update,dfu,backlig
    ```powershell
    .\scripts\Install-Slender.ps1 -Apply -LaunchAtLogin
    ```
-   If Options+ is still running, Slender starts paused (tray shows "Paused - Logi Options+ is running", with one notice) and takes over 30 to 60 seconds after Options+ has gone. If Options+ starts while Slender runs, Slender lets go of the mouse and keyboard within 30 seconds, says so once, and takes them back the same way. A button or wheel that Options+ has already set up by then is left as Options+ set it; everything else goes back to normal. Only the Options+ agent counts, not its updater.
+   If Options+ is still running, Slender starts paused (tray shows "Paused - Logi Options+ is running", with one notice) and takes over 30 to 60 seconds after Options+ has gone. If Options+ starts while Slender runs, Slender lets go of the mouse and keyboard as soon as it sees Options+ talk to one of them (at the latest within 30 seconds), says so once, and takes them back the same way. A button or wheel that Options+ has already set up by then is left as Options+ set it; everything else goes back to normal. Only the Options+ agent counts, not its updater.
 
 ## C. Full rollback to Options+
 

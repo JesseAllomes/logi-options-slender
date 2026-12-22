@@ -316,4 +316,45 @@ public class StandDownTests
         Assert.Equal(1, GestureUndiverts(writes));
         Assert.Contains(writes, w => IsThumbWrite(w) && w[4] == 0);
     }
+
+    [Fact]
+    public async Task An_app_switch_leaves_what_another_program_has_set_until_we_take_it_all_back()
+    {
+        var (mouse, first, second, _) = await ConnectedAsync();
+        using var _ = mouse;
+        InjectTakenByOther(first);
+        first.Inject(FakeDevice.Frame(0xFF, FakeDevice.Reprog, 3, 0x0E, 0x00, 0xC4, 0x03, 0, 0)); // mode shift, not ours so far
+        await HandledAsync(mouse, first);
+        int count = first.Writes.Count;
+
+        await mouse.SetDivertedControlsAsync([ControlId.ModeShift], CancellationToken.None); // an app that uses other buttons
+        Assert.True(await mouse.TrySetThumbWheelDivertedAsync(false, CancellationToken.None));
+        Assert.True(await mouse.TrySetThumbWheelDivertedAsync(true, CancellationToken.None));
+        Assert.DoesNotContain(first.Writes.Skip(count), w => IsThumbWrite(w) || (w[2] == FakeDevice.Reprog && w[3] >> 4 == 3));
+        await LetGoAsync(mouse, first);
+
+        mouse.TakeBack();
+        await Wait.UntilAsync(() => mouse.IsConnected);
+        Assert.Equal(1, Diverts(second, ControlId.ModeShift, on: true));
+        Assert.Equal(1, ThumbDiverts(second, 1));
+        await mouse.SetDivertedControlsAsync([ControlId.Gesture], CancellationToken.None); // the marks are gone: both are ours again
+        Assert.Equal(1, Diverts(second, ControlId.Gesture, on: true));
+        Assert.Equal(1, Diverts(second, ControlId.ModeShift, on: false));
+    }
+
+    [Fact]
+    public async Task Another_program_is_reported_once_a_second_at_most_and_never_for_events_or_our_own_replies()
+    {
+        var (mouse, first, _, _) = await ConnectedAsync();
+        using var _ = mouse;
+        int seen = 0;
+        mouse.OtherProgramSeen += (_, _) => Interlocked.Increment(ref seen);
+        first.Inject(FakeDevice.Frame(0xFF, FakeDevice.Reprog, 2, HidppChannel.DefaultSwId, 0));
+        await HandledAsync(mouse, first);
+        Assert.Equal(0, Volatile.Read(ref seen));
+
+        for (int i = 0; i < 5; i++) first.Inject(FakeDevice.Frame(0xFF, FakeDevice.Thumb, 1, 0x0E, 0)); // any reply counts, a read too
+        await HandledAsync(mouse, first);
+        Assert.InRange(Volatile.Read(ref seen), 1, 2); // 2 only when the PC stalls for a second in between
+    }
 }

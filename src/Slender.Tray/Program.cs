@@ -139,6 +139,8 @@ static class Program
         var watchdog = new MemoryWatchdog(MemoryWatchdog.ReadCurrentPrivateBytes, log.Info);
         using var app = new TrayApplication(store, mouse, startup, foreground: foreground, log: log, keyboard: keyboard, guard: guard,
             watchdog: watchdog, statusPath: Path.Combine(SyncPaths.StateDirectory, "status.json"));
+        mouse.OtherProgramSeen += (_, _) => app.CheckOptionsPlusNow();
+        keyboard.OtherProgramSeen += (_, _) => app.CheckOptionsPlusNow();
         // Device registry (m52): Windows pushes HID arrival/removal, each device module runs only while its device is around, and
         // status.json says which devices are active, sleeping or disconnected. The Logi modules wrap the existing HID++ loops
         // unchanged; an arrival only cuts their reconnect wait short. Disposed before the app, the presence source after it.
