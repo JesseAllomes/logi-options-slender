@@ -1,4 +1,4 @@
-<!-- drainclamp-build: state; schema=1; generation=253 -->
+<!-- drainclamp-build: state; schema=1; generation=254 -->
 # DrainClamp state
 
 <!-- DC:ARCH -->
@@ -159,7 +159,6 @@ Options+ process check (Claude default, 2026-12-23; advice skip: settled by meas
 <!-- /DC:VERIFY -->
 
 <!-- DC:LOG -->
-- 2026-10-23T01:09:01+00:00 2c23e7b4 Ring types 1-8 tested live (headset on ear): all the same on a PC-triggered ring; user 2026-10-23 gave up ring-sound selection (rows stay as Yealink offers them); preview cool-down 4 s
 - 2026-10-23T01:48:13+00:00 55b37133 m63 ring sound merged (fd56ecd): WASAPI shared player on a dedicated thread only while playing, AUTOCONVERTPCM, chosen device/volume, starts/stops with RingerSession, preview message; 2457 tests; AOT publish 0 warnings; real playback untested
 - 2026-11-10T23:36:10+00:00 ef8df1c1 m64 opened (user 2026-11-11): charging status at once via 0x1004 event + animated tray badge (charging fill, low pulse); look = Slender icon + badge, really sleek
 - 2026-11-11T01:02:48+00:00 4e427687 m64 built + merged + pushed 91f9a12 (author rewritten to noreply; Gmail push declined): 0x1004/0x1000 battery events, ChargeState, tray badge (S<->bolt crossfade, real-level battery, low pulse); 2528 tests; Gate 6 skipped (review mode off); releasing
@@ -179,4 +178,5 @@ Options+ process check (Claude default, 2026-12-23; advice skip: settled by meas
 - 2026-12-22T13:06:51+00:00 072dea5e m72 scout (read only, 2026-12-23): no reliable public source lists the latest firmware for both devices. MX Master 4: Logitech support page "MX Master 4 Firmware Release Notes" (27.3.19, 30 Mar 2026), readable without sign-in, but Logitech terms bar automated access without written permission; K860: no version found; LVFS stable metadata has only Unifying receivers; the Options+ update feed gives only an app version; winget Logitech.OptionsPlus installs from the Logitech URL with a hash (silent removal unverified). Recommendation: no "new firmware" alert; show the installed version, a button that opens the release notes page, and a user-started install and removal of Options+
 - 2026-12-22T13:32:49+00:00 dbdd91ac m70 c1 (3dfb42a): Slender can let go of the mouse and keyboard and take them back; 2699 tests pass. Findings for c2 to c5 are in plans/m70.md. Log evidence for e11: every past Buds pick-up fell on a retry tick, none on a Windows push; Windows recorded a Buds connection on 21 Dec that Slender missed between two dials. Next c2, Options+ detection
 - 2026-12-22T14:03:20+00:00 45748d51 m70 c2 (b7df093): Slender notices Options+ while running, lets go, tells the user once per return and takes the devices back after two clear checks; 2713 tests pass, build clean. Every install call checked: user-started or on exit. Tray wiring, balloon and sleep/wake not seen live. Next c3, Galaxy Buds dialling
+- 2026-12-22T17:48:58+00:00 0c1bf4db m70 c3 to c5 done and Gate 6 round R15 run: 4 confirmed findings fixed in 16472da (r123 re-check still due), 2780 tests pass. Next: round R16 over c1 and c2 and the rest, then PII scan, PR, merge, release. Steps in plans/m70.md
 <!-- /DC:LOG -->
