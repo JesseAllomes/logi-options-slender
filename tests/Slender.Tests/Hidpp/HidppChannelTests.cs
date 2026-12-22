@@ -116,7 +116,8 @@ public class HidppChannelTests
         var t = new FakeTransport { OnWrite = _ => [] };
         using var ch = new HidppChannel(t, Fast());
         ch.Start();
-        var req = ch.RequestAsync(0xFF, 3, 1, ReadOnlyMemory<byte>.Empty, CancellationToken.None);
+        var req = ch.RequestAsync(0xFF, 3, 1, ReadOnlyMemory<byte>.Empty, CancellationToken.None,
+            timeout: TimeSpan.FromMinutes(5)); // only the fault may end it, however slow the PC is
         t.Fault();
         await ch.Faulted.WaitAsync(TimeSpan.FromSeconds(3));
         await Assert.ThrowsAsync<HidppException>(() => req);
