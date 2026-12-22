@@ -165,10 +165,10 @@ static class Program
         // Button presses run their bound action on the thread pool, never on the module's read thread.
         using var yealinkRouter = yealinkModule is null ? null
             : new Slender.Yealink.YealinkRouter(yealinkModule, executor, () => engine.Config.Yealink, a => ThreadPool.QueueUserWorkItem(_ => a()), log.Info);
-        // Galaxy Buds4 Pro: in-process, connects (RFCOMM) only while the buds are present; holds nothing while stopped.
+        // Galaxy Buds4 Pro: in-process, connects (RFCOMM) only while Windows says the buds are connected; holds nothing while stopped.
         using var budsModule = registry is null ? null : new Slender.GalaxyBuds.BudsModule(new Slender.GalaxyBuds.Windows.WindowsBudsTransport(),
             Slender.GalaxyBuds.Windows.BudsConnectHint.PairedAddress, registry.ReportLink, registry.ReportFault, log.Info,
-            connectHint: Slender.GalaxyBuds.Windows.BudsConnectHint.Create);
+            connectHint: Slender.GalaxyBuds.Windows.BudsConnectHint.Create, isConnected: Slender.GalaxyBuds.Windows.BudsConnection.IsConnected);
         if (registry is not null)
         {
             registry.Register(mouseModule!);

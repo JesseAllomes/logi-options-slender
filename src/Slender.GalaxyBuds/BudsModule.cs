@@ -5,8 +5,10 @@ namespace Slender.GalaxyBuds;
 
 /// <summary>
 /// The Galaxy Buds4 Pro device module. While stopped it holds nothing: no socket, thread, timer or notification. While started it
-/// has one connection attempt or reader thread at a time and, only while the link is down, one slow retry timer (60 s, doubling to
-/// 5 min). A Windows push (Wake, or a Bluetooth/audio arrival through the connect hint) tries at once. The link is reported up when
+/// has one connection attempt or reader thread at a time and, only while the link is down, one 60 s timer that asks Windows whether
+/// the buds are connected and dials only then; dials that fail while connected back off (60 s, doubling to 5 min). When Windows
+/// cannot be asked it dials blind, backing off to 1 hour. A Windows push (Wake, or a Bluetooth/audio arrival through the connect
+/// hint) or Refresh tries at once. The link is reported up when
 /// the first frame arrives and down when the socket ends. Start, Stop and Wake never block: connecting happens on the worker, and no
 /// registry callback is made while the module lock is held. Settings go out only through <see cref="BudsAllowlist"/>.
 /// On link up it sends three read requests: multipoint info (118) and the model (34) every time, battery cycles (206) only when the
@@ -16,6 +18,8 @@ public sealed class BudsModule : IDeviceModule, IDisposable
 {
     public static readonly TimeSpan FirstRetry = TimeSpan.FromSeconds(60);
     public static readonly TimeSpan MaxRetry = TimeSpan.FromMinutes(5);
+    /// <summary>The longest wait between dials when Windows cannot say whether the buds are connected.</summary>
+    public static readonly TimeSpan MaxBlindRetry = TimeSpan.FromHours(1);
     public static readonly TimeSpan FindLimit = TimeSpan.FromSeconds(30);
 
     /// <summary>Battery cycles change slowly: ask at most this often (across reconnects).</summary>
@@ -28,6 +32,7 @@ public sealed class BudsModule : IDeviceModule, IDisposable
     private readonly Action<string> _log;
     private readonly TimeProvider _time;
     private readonly Func<Action, IDisposable?>? _connectHint;
+    private readonly Func<ulong, bool?>? _isConnected;
 
     private readonly object _gate = new();
     private readonly object _writeGate = new();
@@ -40,6 +45,9 @@ public sealed class BudsModule : IDeviceModule, IDisposable
     private IDisposable? _hint;
     private ITimer? _retry, _findTimer;
     private TimeSpan _backoff = FirstRetry;
+    private TimeSpan _wait, _waited; // the wait owed before the next timed dial, and how much of it has passed
+    private int _watch;              // moves whenever an earlier timer tick (or its pending question) is out of date
+    private bool _unknownLogged;
     private BudsModel _model = new();
     private string? _writeProblem;
     private int _pendingAck = -1;
@@ -50,7 +58,8 @@ public sealed class BudsModule : IDeviceModule, IDisposable
     private DateTimeOffset? _cyclesAskedAt;
 
     public BudsModule(IBudsTransport transport, Func<ulong?> address, Action<string, bool> reportLink, Action<string, Exception> reportFault,
-        Action<string>? log = null, TimeProvider? time = null, Func<Action, IDisposable?>? connectHint = null)
+        Action<string>? log = null, TimeProvider? time = null, Func<Action, IDisposable?>? connectHint = null,
+        Func<ulong, bool?>? isConnected = null)
     {
         _transport = transport;
         _address = address;
@@ -59,6 +68,7 @@ public sealed class BudsModule : IDeviceModule, IDisposable
         _log = log ?? (static _ => { });
         _time = time ?? TimeProvider.System;
         _connectHint = connectHint;
+        _isConnected = isConnected;
     }
 
     public string DeviceId => DeviceCatalog.GalaxyBuds4Pro;
@@ -72,7 +82,7 @@ public sealed class BudsModule : IDeviceModule, IDisposable
     /// <summary>Threads of ours alive right now (a connection attempt or the reader); 0 once stopped.</summary>
     internal int LiveThreads => Volatile.Read(ref _threads);
 
-    /// <summary>True while a retry or find timer exists.</summary>
+    /// <summary>True while a watch or find timer exists.</summary>
     internal bool HasTimers { get { lock (_gate) return _retry is not null || _findTimer is not null; } }
 
     public bool LinkUp { get { lock (_gate) return _linkUp; } }
@@ -90,6 +100,7 @@ public sealed class BudsModule : IDeviceModule, IDisposable
             _started = true;
             _gen++;
             _backoff = FirstRetry;
+            _unknownLogged = false;
             _writeProblem = null;
             try { _hint = _connectHint?.Invoke(OnHint); }
             catch (Exception e) { _log("buds: connect hint unavailable: " + e.Message); }
@@ -106,6 +117,7 @@ public sealed class BudsModule : IDeviceModule, IDisposable
             if (!_started) return;
             _started = false;
             _gen++;
+            _watch++;
             if (_findActive && _linkUp && _link is { } l) TrySend(l, BudsIds.FindStop, []);
             _findActive = false;
             _stopFindOnLink = false;
@@ -185,6 +197,7 @@ public sealed class BudsModule : IDeviceModule, IDisposable
     {
         if (!_started || _attempt) return;
         _attempt = true;
+        _watch++;
         int gen = _gen;
         Interlocked.Increment(ref _threads);
         var t = new Thread(() => Run(gen)) { IsBackground = true, Name = "Slender.GalaxyBuds" };
@@ -334,10 +347,12 @@ public sealed class BudsModule : IDeviceModule, IDisposable
             Monitor.PulseAll(_gate);
             if (_started && fault is null)
             {
-                var due = _backoff;
-                _backoff = TimeSpan.FromTicks(Math.Min(_backoff.Ticks * 2, MaxRetry.Ticks));
+                _wait = _backoff;
+                _waited = TimeSpan.Zero;
+                _backoff = TimeSpan.FromTicks(Math.Min(_backoff.Ticks * 2, MaxBlindRetry.Ticks));
+                int watch = ++_watch;
                 _retry?.Dispose();
-                _retry = _time.CreateTimer(_ => OnRetry(gen), null, due, Timeout.InfiniteTimeSpan);
+                _retry = _time.CreateTimer(_ => OnTick(watch), null, FirstRetry, Timeout.InfiniteTimeSpan);
             }
         }
 
@@ -350,14 +365,59 @@ public sealed class BudsModule : IDeviceModule, IDisposable
         }
     }
 
-    private void OnRetry(int gen)
+    /// <summary>The 60 s timer while the link is down: ask Windows (outside the lock), then dial or wait another 60 s.</summary>
+    private void OnTick(int watch)
     {
         lock (_gate)
+            if (watch != _watch || !_started || _attempt || _linkUp) return;
+
+        bool? connected = AskWindows();
+        bool logUnknown = false;
+        lock (_gate)
         {
-            if (gen != _gen || !_started || _attempt || _linkUp) return;
-            _retry?.Dispose();
-            _retry = null;
-            BeginAttempt();
+            // A push, Refresh or Stop while we were asking has taken over.
+            if (watch != _watch || !_started || _attempt || _linkUp) return;
+            if (connected is null)
+            {
+                logUnknown = !_unknownLogged;
+                _unknownLogged = true;
+            }
+            else _unknownLogged = false;
+
+            if (connected == false)
+            {
+                _backoff = _wait = FirstRetry;
+                _waited = TimeSpan.Zero;
+            }
+            else
+            {
+                _waited += FirstRetry;
+            }
+
+            var owed = connected == true && _wait > MaxRetry ? MaxRetry : _wait;
+            if (connected != false && _waited >= owed)
+            {
+                _retry?.Dispose();
+                _retry = null;
+                BeginAttempt();
+            }
+            else _retry?.Change(FirstRetry, Timeout.InfiniteTimeSpan);
+        }
+
+        if (logUnknown) _log("buds: Windows cannot say whether they are connected; trying less and less often");
+    }
+
+    /// <summary>Null when Windows could not be asked. No paired buds counts as not connected.</summary>
+    private bool? AskWindows()
+    {
+        if (_isConnected is null) return null;
+        try
+        {
+            return _address() is { } address ? _isConnected(address) : false;
+        }
+        catch
+        {
+            return null; // the message could name the device, so it is not logged
         }
     }
 

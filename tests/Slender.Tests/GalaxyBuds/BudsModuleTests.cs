@@ -1,7 +1,9 @@
 using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using Slender.Engine;
 using Slender.Engine.Devices;
 using Slender.GalaxyBuds;
+using Slender.GalaxyBuds.Windows;
 using Slender.Tests.Engine;
 
 namespace Slender.Tests.GalaxyBuds;
@@ -86,9 +88,12 @@ public sealed class BudsModuleTests
     private int _hintsRegistered, _hintsDisposed;
     private Action? _hint;
 
-    private BudsModule Make() => new(_transport, () => _address,
-        (id, up) => { lock (_links) _links.Add($"{id}:{up}"); }, (id, e) => _faults.Add(e), null, _time,
-        connectHint: cb => { _hintsRegistered++; _hint = cb; return new Disposer(() => _hintsDisposed++); })
+    private readonly ConcurrentQueue<string> _lines = new();
+
+    private BudsModule Make(Func<ulong, bool?>? isConnected = null) => new(_transport, () => _address,
+        (id, up) => { lock (_links) _links.Add($"{id}:{up}"); }, (id, e) => _faults.Add(e), _lines.Enqueue, _time,
+        connectHint: cb => { _hintsRegistered++; _hint = cb; return new Disposer(() => _hintsDisposed++); },
+        isConnected: isConnected)
     { AckTimeout = TimeSpan.FromMilliseconds(300) };
 
     private sealed class Disposer(Action a) : IDisposable { public void Dispose() => a(); }
@@ -203,10 +208,12 @@ public sealed class BudsModuleTests
         Assert.Equal(1, _transport.Creates);
         _time.Advance(TimeSpan.FromSeconds(2));
         Until(() => _transport.Creates == 2, "second attempt");
-        Until(() => _time.ArmedTimers == 1, "next retry timer");
-        // Next wait is 120 s, doubling up to 5 minutes.
-        var due = _time.Timers.Last(t => !t.Disposed).Due!.Value - _time.GetUtcNow();
-        Assert.Equal(TimeSpan.FromSeconds(120), due);
+        Until(() => m.LiveThreads == 0 && _time.ArmedTimers == 1, "next timer");
+        // Without an answer from Windows the next wait is 120 s.
+        _time.Advance(Minute);
+        Assert.Equal(2, _transport.Creates);
+        _time.Advance(Minute);
+        Until(() => _transport.Creates == 3, "third attempt");
 
         m.Stop();
         Assert.Equal(0, _time.ArmedTimers);
@@ -214,23 +221,173 @@ public sealed class BudsModuleTests
         Until(() => m.LiveThreads == 0, "thread to end");
     }
 
-    [Fact]
-    public void RetryDelayStopsGrowingAtFiveMinutes()
+    private static readonly TimeSpan Minute = TimeSpan.FromMinutes(1);
+
+    private void Settle(BudsModule m) => Until(() => m.LiveThreads == 0 && _time.ArmedTimers == 1, "idle with one timer");
+
+    /// <summary>Ticks minute by minute and returns the minutes on which a dial was made.</summary>
+    private List<int> DialMinutes(BudsModule m, int minutes)
     {
-        _transport.FailConnect = true;
-        var m = Make();
-        m.Start();
-        for (int i = 0; i < 6; i++)
+        var dialled = new List<int>();
+        for (int i = 1; i <= minutes; i++)
         {
             int before = _transport.Creates;
-            Until(() => _time.ArmedTimers == 1, "retry timer");
-            _time.Advance(TimeSpan.FromMinutes(6));
-            Until(() => _transport.Creates == before + 1, "attempt");
+            _time.Advance(Minute);
+            Settle(m);
+            if (_transport.Creates != before) dialled.Add(i);
         }
 
-        Until(() => _time.ArmedTimers == 1, "retry timer");
-        Assert.Equal(BudsModule.MaxRetry, _time.Timers.Last(t => !t.Disposed).Due!.Value - _time.GetUtcNow());
-        m.Stop();
+        return dialled;
+    }
+
+    private BudsModule StartFailing(Func<ulong, bool?>? isConnected)
+    {
+        _transport.FailConnect = true;
+        var m = Make(isConnected);
+        m.Start();
+        Settle(m);
+        return m;
+    }
+
+    [Fact]
+    public void ADayAwayIsOneDial()
+    {
+        int asked = 0;
+        using var m = StartFailing(_ => { asked++; return false; });
+        int lines = _lines.Count;
+        for (int i = 0; i < 24 * 60; i++)
+        {
+            _time.Advance(Minute);
+            Assert.Equal(0, m.LiveThreads);
+        }
+
+        Assert.Equal(24 * 60, asked);
+        Assert.Equal(1, _transport.Creates);
+        Assert.Equal(lines, _lines.Count);
+        Assert.Equal(1, _time.ArmedTimers);
+        Assert.Single(_time.Timers);
+    }
+
+    [Fact]
+    public void ConnectedOnALaterTickDialsAtThatTick()
+    {
+        bool connected = false;
+        using var m = StartFailing(_ => connected);
+        Assert.Empty(DialMinutes(m, 30));
+        connected = true;
+        Assert.Equal([1], DialMinutes(m, 1));
+    }
+
+    [Fact]
+    public void FailingWhileConnectedBacksOffToFiveMinutes()
+    {
+        bool connected = true;
+        using var m = StartFailing(_ => connected);
+        Assert.Equal([1, 3, 7, 12, 17, 22], DialMinutes(m, 22));
+        // Gone and back again: the backoff starts over.
+        connected = false;
+        Assert.Empty(DialMinutes(m, 2));
+        connected = true;
+        Assert.Equal([1, 2, 4], DialMinutes(m, 4));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void UnknownBacksOffToOneHourAndSaysSoOnce(bool throws)
+    {
+        using var m = StartFailing(_ => throws ? throw new InvalidOperationException("secret") : null);
+        Assert.Equal([1, 3, 7, 15, 31, 63, 123, 183], DialMinutes(m, 183));
+        Assert.Single(_lines, l => l.Contains("cannot say"));
+        Assert.DoesNotContain(_lines, l => l.Contains("secret"));
+        Assert.Empty(_faults);
+    }
+
+    [Fact]
+    public void AnAnswerAfterUnknownIsUsedAndTheNextUnknownIsSaidAgain()
+    {
+        bool? answer = null;
+        using var m = StartFailing(_ => answer);
+        Assert.Equal([1, 3, 7, 15, 31], DialMinutes(m, 40));
+        answer = true; // 9 minutes have passed, more than the 5 minute limit while connected
+        Assert.Equal([1], DialMinutes(m, 1));
+        answer = false;
+        Assert.Empty(DialMinutes(m, 5));
+        answer = null;
+        Assert.Equal([1], DialMinutes(m, 1));
+        Assert.Equal(2, _lines.Count(l => l.Contains("cannot say")));
+    }
+
+    [Fact]
+    public void ALinkDropWhileGoingAwayDialsNoMore()
+    {
+        using var m = Make(_ => false);
+        m.Start();
+        Until(() => _transport.Creates == 1, "connect attempt");
+        var link = _transport.Last;
+        SendStatus(link);
+        Until(() => m.LinkUp, "link up");
+        link.Dispose();
+        Until(() => !m.LinkUp, "link down");
+        Settle(m);
+        Assert.Empty(DialMinutes(m, 10));
+    }
+
+    [Fact]
+    public void PushAndRefreshDialAtOnceWithoutAsking()
+    {
+        int asked = 0;
+        using var m = StartFailing(_ => { asked++; return false; });
+        m.Wake();
+        Settle(m);
+        _hint!();
+        Settle(m);
+        m.Refresh();
+        Settle(m);
+        Assert.Equal(4, _transport.Creates);
+        Assert.Equal(0, asked);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task APushDuringTheQuestionGivesOneDialAndOneTimer(bool refresh)
+    {
+        using var asking = new ManualResetEventSlim();
+        using var answer = new ManualResetEventSlim();
+        using var m = StartFailing(_ => { asking.Set(); answer.Wait(5000); return true; });
+        var tick = Task.Run(() => _time.Advance(Minute));
+        Assert.True(asking.Wait(5000));
+        if (refresh) m.Refresh(); else m.Wake(); // must not wait for the question
+        Settle(m);
+        answer.Set();
+        await tick.WaitAsync(TimeSpan.FromSeconds(5));
+        Settle(m);
+        Assert.Equal(2, _transport.Creates);
+    }
+
+    [Fact]
+    public async Task StopDuringTheQuestionLeavesNoTimerAndNoThread()
+    {
+        using var asking = new ManualResetEventSlim();
+        using var answer = new ManualResetEventSlim();
+        var m = StartFailing(_ => { asking.Set(); answer.Wait(5000); return true; });
+        var tick = Task.Run(() => _time.Advance(Minute));
+        Assert.True(asking.Wait(5000));
+        m.Stop(); // must not wait for the question
+        answer.Set();
+        await tick.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.False(m.HasTimers);
+        Assert.Equal(0, _time.ArmedTimers);
+        Assert.Equal(0, m.LiveThreads);
+        Assert.Equal(1, _transport.Creates);
+    }
+
+    [Fact]
+    public void NativeStructsHaveTheX64Sizes()
+    {
+        Assert.Equal(560, Unsafe.SizeOf<BudsConnection.DeviceInfo>());
+        Assert.Equal(40, Unsafe.SizeOf<BudsConnection.SearchParams>());
     }
 
     [Fact]
