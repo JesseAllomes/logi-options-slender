@@ -1,4 +1,4 @@
-<!-- drainclamp-build: state; schema=1; generation=251 -->
+<!-- drainclamp-build: state; schema=1; generation=253 -->
 # DrainClamp state
 
 <!-- DC:ARCH -->
@@ -72,6 +72,7 @@ Options+ coming back while Slender runs (user 2026-12-22, relayed by the coordin
 How Slender lets go (Claude default, 2026-12-22; advice skip: covered by the session advisor) -> the device loop is held as if the device were away and released through the normal reconnect path, instead of gating every single write: one tested path re-applies diverts, pointer speed and feel, and no write can slip through
 Galaxy Buds dialling (Claude default, 2026-12-22; advice skip: covered by the session advisor) -> the log shows every past pick-up landed on a 5-minute dial and none on a Windows push, so hint-only would break auto-connect; while the link is down Slender asks Windows every 60 s whether the buds are connected (no radio traffic) and dials only then; it also dials once at start, on a push and when the Buds page opens; if Windows cannot be asked it dials on the old backoff, capped at 1 hour
 Store app launches (Claude default, 2026-12-22; advice skip: covered by the session advisor) -> the stale versioned WindowsApps path is resolved at launch through the package family (same relative exe in the installed version), so saved configs work without re-picking and are never rewritten
+Options+ process check (Claude default, 2026-12-23; advice skip: settled by measurement; replaces the "cheap native process probe" words in the line on Options+ coming back) -> Process.GetProcessesByName on the agent name every 30 s (11-13 ms, 2 KB a call); a Toolhelp snapshot took 26-30 ms, so it was dropped; only the agent counts, not the updater
 <!-- /DC:DECISIONS -->
 
 <!-- DC:ROADMAP -->
@@ -158,7 +159,6 @@ Store app launches (Claude default, 2026-12-22; advice skip: covered by the sess
 <!-- /DC:VERIFY -->
 
 <!-- DC:LOG -->
-- 2026-10-23T00:41:36+00:00 3b83333d m61 preview ring (160d4f6) + m62 ring trigger (3ad755e: COL03 burst detector, CallRingSource Base/Extension/Either default Either, 3CX tab row) merged; preview suppresses the detector 12 s; 2423 tests. Live: unregistered ring refused, registered ring at usb_ring_volume, ring type does not change it; real 3CX ring = 12-press COL03 bursts at start/stop. User ring volume stays 1
 - 2026-10-23T01:09:01+00:00 2c23e7b4 Ring types 1-8 tested live (headset on ear): all the same on a PC-triggered ring; user 2026-10-23 gave up ring-sound selection (rows stay as Yealink offers them); preview cool-down 4 s
 - 2026-10-23T01:48:13+00:00 55b37133 m63 ring sound merged (fd56ecd): WASAPI shared player on a dedicated thread only while playing, AUTOCONVERTPCM, chosen device/volume, starts/stops with RingerSession, preview message; 2457 tests; AOT publish 0 warnings; real playback untested
 - 2026-11-10T23:36:10+00:00 ef8df1c1 m64 opened (user 2026-11-11): charging status at once via 0x1004 event + animated tray badge (charging fill, low pulse); look = Slender icon + badge, really sleek
@@ -178,4 +178,5 @@ Store app launches (Claude default, 2026-12-22; advice skip: covered by the sess
 - 2026-12-22T13:04:37+00:00 801a81d6 PR #1 (roadmap matched to the code, live check list) merged as caf4f31; one GOVID allow rule for "2026-12" (a log date after the word plan) added to the privacy scan, approved by the coordinator. m70 started on branch m70-always-on-faults; m72 (firmware updates without keeping Options+) added after it from the words of the user; m71 redesign stays last
 - 2026-12-22T13:06:51+00:00 072dea5e m72 scout (read only, 2026-12-23): no reliable public source lists the latest firmware for both devices. MX Master 4: Logitech support page "MX Master 4 Firmware Release Notes" (27.3.19, 30 Mar 2026), readable without sign-in, but Logitech terms bar automated access without written permission; K860: no version found; LVFS stable metadata has only Unifying receivers; the Options+ update feed gives only an app version; winget Logitech.OptionsPlus installs from the Logitech URL with a hash (silent removal unverified). Recommendation: no "new firmware" alert; show the installed version, a button that opens the release notes page, and a user-started install and removal of Options+
 - 2026-12-22T13:32:49+00:00 dbdd91ac m70 c1 (3dfb42a): Slender can let go of the mouse and keyboard and take them back; 2699 tests pass. Findings for c2 to c5 are in plans/m70.md. Log evidence for e11: every past Buds pick-up fell on a retry tick, none on a Windows push; Windows recorded a Buds connection on 21 Dec that Slender missed between two dials. Next c2, Options+ detection
+- 2026-12-22T14:03:20+00:00 45748d51 m70 c2 (b7df093): Slender notices Options+ while running, lets go, tells the user once per return and takes the devices back after two clear checks; 2713 tests pass, build clean. Every install call checked: user-started or on exit. Tray wiring, balloon and sleep/wake not seen live. Next c3, Galaxy Buds dialling
 <!-- /DC:LOG -->
