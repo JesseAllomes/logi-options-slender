@@ -89,5 +89,6 @@ public sealed class PointerAndLabelTests
     {
         Assert.Equal(@"C:\Program Files\WindowsApps\MSTeams_1_x64__x", StoreLogo.PackageDirectory(@"C:\Program Files\WindowsApps\MSTeams_1_x64__x\ms-teams.exe"));
         Assert.Null(StoreLogo.PackageDirectory(@"C:\Windows\notepad.exe"));
+        Assert.Equal(@"C:\Program Files\WindowsApps\App_2", StoreLogo.PackageDirectory(@"C:\Program Files\WindowsApps\App_1\a.exe", p => p.Replace("App_1", "App_2")));
     }
 }

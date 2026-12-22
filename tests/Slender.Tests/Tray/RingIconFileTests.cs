@@ -44,6 +44,28 @@ public class RingIconFileTests
     }
 
     [Fact]
+    public void A_moved_store_app_is_looked_up_at_its_new_path()
+    {
+        var saved = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".exe");
+        var moved = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".exe");
+        var asked = new List<string>();
+        var cache = new RingIconCache(null!, path => { asked.Add(path); return moved; });
+        Assert.Equal(0, cache.Get(saved, 32));
+        Assert.Equal(0, cache.Get(saved, 32));
+        Assert.Equal(saved, Assert.Single(asked));
+
+        try
+        {
+            File.WriteAllBytes(moved, []);
+            Assert.Equal(moved, RingIconCache.FileFor(saved, _ => moved));
+        }
+        finally
+        {
+            if (File.Exists(moved)) File.Delete(moved);
+        }
+    }
+
+    [Fact]
     public void Png_icon_loads_as_square_premultiplied_pixels()
     {
         var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".png");

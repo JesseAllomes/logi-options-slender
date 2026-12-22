@@ -42,7 +42,7 @@ public sealed record MouseValues(int? WheelResistance, int? SensePanelForce, int
 /// <summary>
 /// Writes SlenderStatus to status.json (atomic replace) whenever Changed() is called, at most once per interval.
 /// A burst of changes produces one write at the end of the interval. A one-shot timer exists only while a write is pending,
-/// so an idle tray owns no timers. The Options+ process check is cached for 30 seconds.
+/// so an idle tray owns no timers. The Options+ process check is cached for 30 seconds, or until the pause state changes.
 /// </summary>
 public sealed class StatusPublisher : IDisposable
 {
@@ -90,7 +90,7 @@ public sealed class StatusPublisher : IDisposable
 
     private readonly Func<StatusSnapshot> _snapshot;
     private readonly Action<SlenderStatus> _write;
-    private readonly Func<bool> _optionsPlusRunning;
+    private readonly Func<bool?> _optionsPlusRunning;
     private readonly Func<DateTimeOffset> _now;
     private readonly Func<TimeSpan, Action, IDisposable> _schedule;
     private readonly ILog _log;
@@ -100,6 +100,7 @@ public sealed class StatusPublisher : IDisposable
     private bool _disposed;
     private bool _optionsKnown;
     private bool _optionsValue;
+    private bool _optionsPaused;
     private DateTimeOffset _optionsChecked = DateTimeOffset.MinValue;
 
     public StatusPublisher(
@@ -107,14 +108,14 @@ public sealed class StatusPublisher : IDisposable
         string? path = null,
         ILog? log = null,
         Action<SlenderStatus>? write = null,
-        Func<bool>? optionsPlusRunning = null,
+        Func<bool?>? optionsPlusRunning = null,
         Func<DateTimeOffset>? now = null,
         Func<TimeSpan, Action, IDisposable>? schedule = null)
     {
         _snapshot = snapshot ?? throw new ArgumentNullException(nameof(snapshot));
         string target = path ?? SlenderPaths.StatusFile;
         _write = write ?? (s => StatusJson.WriteAtomic(target, s));
-        _optionsPlusRunning = optionsPlusRunning ?? DefaultOptionsPlusRunning;
+        _optionsPlusRunning = optionsPlusRunning ?? (() => OptionsPlusProbe.IsRunning());
         _now = now ?? (() => DateTimeOffset.UtcNow);
         _schedule = schedule ?? DefaultSchedule;
         _log = log ?? NullLog.Instance;
@@ -196,9 +197,10 @@ public sealed class StatusPublisher : IDisposable
 
     private SlenderStatus Build(StatusSnapshot s, DateTimeOffset now)
     {
-        if (!_optionsKnown || now - _optionsChecked >= OptionsPlusCacheTime)
+        if (!_optionsKnown || s.PausedForOptionsPlus != _optionsPaused || now - _optionsChecked >= OptionsPlusCacheTime)
         {
-            _optionsValue = _optionsPlusRunning();
+            _optionsValue = _optionsPlusRunning() ?? _optionsValue; // unknown keeps the last answer
+            _optionsPaused = s.PausedForOptionsPlus;
             _optionsKnown = true;
             _optionsChecked = now;
         }
@@ -250,22 +252,6 @@ public sealed class StatusPublisher : IDisposable
             DevicePresence.Disconnected => "disconnected",
             _ => null,
         };
-
-    private static bool DefaultOptionsPlusRunning()
-    {
-        System.Diagnostics.Process[] found = System.Diagnostics.Process.GetProcessesByName(OptionsPlusProcess);
-        try
-        {
-            return found.Length > 0;
-        }
-        finally
-        {
-            foreach (System.Diagnostics.Process p in found)
-            {
-                p.Dispose();
-            }
-        }
-    }
 
     private static IDisposable DefaultSchedule(TimeSpan delay, Action action) =>
         new System.Threading.Timer(_ => action(), null, delay, Timeout.InfiniteTimeSpan);

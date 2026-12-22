@@ -35,6 +35,7 @@ public sealed class IconService
 
         try
         {
+            exePath = Slender.Engine.StoreAppPath.Current(exePath); // a Store app's folder moves with every update
             string? exe = exePath is not null && File.Exists(exePath) ? exePath : FindRunningExe(process) ?? FindRegisteredExe(process);
             if (exe is null)
             {

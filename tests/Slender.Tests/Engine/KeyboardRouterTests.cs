@@ -7,6 +7,9 @@ namespace Slender.Tests.Engine;
 internal sealed class FakeKeyboard : ILogiKeyboard
 {
     public string Name => "fake-kb";
+    public int StandDowns, TakeBacks;
+    public void StandDown() => StandDowns++;
+    public void TakeBack() => TakeBacks++;
     public bool IsConnected { get; set; } = true;
     public event EventHandler<bool>? ConnectionChanged;
     public void Connect(bool connected) { IsConnected = connected; ConnectionChanged?.Invoke(this, connected); }

@@ -52,6 +52,7 @@ public sealed partial class SlenderEngine : IDisposable
     private readonly AppDpiWriter _dpiWriter;
     private Task _dpiTail = Task.CompletedTask; // under _gate: the newest per-app DPI write, so tests and the tray can wait for it
     private bool _started, _disposed;
+    private volatile bool _standDown;          // let go of the mouse: hook input passes through untouched
     private bool _thumbWanted, _thumbHid; // under _gate: the divert we asked for / the device confirmed it (HID++ path live)
     private long _thumbHidSince, _lastDivertRepair = long.MinValue / 2; // under _gate: when the divert was confirmed / last re-taken
     private volatile bool _ringOpen;
@@ -109,6 +110,43 @@ public sealed partial class SlenderEngine : IDisposable
     public event EventHandler<int>? RingThumbWheel;
 
     public SlenderConfig Config => _config;
+
+    /// <summary>
+    /// Lets go of the mouse (another driver or a firmware update wants it): hook input passes through, anything held is released
+    /// and the device is left alone until <see cref="TakeBack"/>. The hook is taken out, and comes back only while a call rings so
+    /// a click still silences it; the call ring keeps working.
+    /// </summary>
+    public void StandDown()
+    {
+        KeyValuePair<ushort, ActionSpec>[] hooked;
+        lock (_gate)
+        {
+            if (_disposed || _standDown) return;
+            _standDown = true;
+            hooked = [.. _hookActive];
+            _hookActive.Clear();
+        }
+        ReleaseAllInput();
+        foreach (var (key, action) in hooked)
+        {
+            var id = key;
+            if (action is ActionSpec.TapHold) _queue.Post(() => AbortTapHold(id));
+            else _queue.Post(() => RunHookAction(id, action, false));
+        }
+        _hook.SetPassive(true);
+        _mouse.StandDown();
+    }
+
+    public void TakeBack()
+    {
+        lock (_gate)
+        {
+            if (_disposed || !_standDown) return;
+            _standDown = false;
+        }
+        _hook.SetPassive(false);
+        _mouse.TakeBack();
+    }
 
     public void Start()
     {
@@ -407,6 +445,23 @@ public sealed partial class SlenderEngine : IDisposable
     // ---- 3CX ringer (docs/3cx-ringer.md): nothing exists until the first ring signal arrives ----
 
     private RingerSession? _ringer;
+    private int _pageSignals; // under _ringSignalGate: which of the page's two signals are on, one bit each
+    private readonly object _ringSignalGate = new();
+
+    /// <summary>Follows the page's two signals. NewCall: the first start of a call on the page. PageRings: the page still polls.</summary>
+    private (bool NewCall, bool PageRings) NotePageSignal(RingSignal signal)
+    {
+        lock (_ringSignalGate)
+        {
+            int before = _pageSignals;
+            if (signal.Source != RingerSignalSource.Base)
+            {
+                int bit = 1 << (int)signal.Source;
+                _pageSignals = signal.Start ? before | bit : before & ~bit;
+            }
+            return (before == 0 && _pageSignals != 0, _pageSignals != 0);
+        }
+    }
 
     /// <summary>A call is ringing: ordinary buzzes are dropped so they never cut the ringer.</summary>
     public bool Ringing => _ringer?.IsRinging == true;
@@ -423,7 +478,17 @@ public sealed partial class SlenderEngine : IDisposable
         try
         {
             var allowed = _config.Haptics.RingSource;
-            if (allowed == (signal.Source == RingerSignalSource.Base ? CallRingSource.Extension : CallRingSource.Base)) return;
+            bool fromBase = signal.Source == RingerSignalSource.Base;
+            var page = NotePageSignal(signal);
+            if (allowed == (fromBase ? CallRingSource.Extension : CallRingSource.Base))
+            {
+                // The page polls just after its own ring start and gives up on "off", so with the base as ring source the dropped
+                // extension signal still opens and closes the command channel. No ring, no sound, no last-signal note. The page has two
+                // signals with a stop each, and only its last stop closes the channel.
+                if (fromBase) return;
+                if (signal.Start) ArmRingChannel(page.NewCall); else if (!page.PageRings) _ringChannel?.Disarm();
+                return;
+            }
             if (signal.Start) RingSignalReceived?.Invoke(this, new RingSignalEventArgs(DateTimeOffset.Now, signal.Source));
             RingerSession session;
             lock (_gate)
@@ -432,16 +497,22 @@ public sealed partial class SlenderEngine : IDisposable
                 if (_ringer is null)
                 {
                     _ringer = new RingerSession(_holdTimer, _queue, RingerCue, _player.Play, _player.Cancel, _hook.SetClickWatch, _log,
-                        () => RingSoundChoice(_config.Haptics, 0, null) is not null, StartRingSound, StopRingSound);
+                        () => RingSoundChoice(_config.Haptics, 0, null) is not null, StartRingSound, StopRingSound, _clock);
                     _hook.AnyButtonPressed += OnAnyButton;
                 }
                 session = _ringer;
             }
-            session.Signal(signal.Start);
-            if (!signal.Start) _ringChannel?.Disarm();
-            else if (RingButtons.AnyOn(_config.Haptics) && (RingerCue() is not null || RingSoundChoice(_config.Haptics, 0, null) is not null)) RingChannel.Arm();
+            session.Signal(signal.Start, fromBase ? RingFrom.HeadsetBase : RingFrom.Extension);
+            if (signal.Start) ArmRingChannel(page.NewCall); else _ringChannel?.Disarm();
         }
         catch (Exception ex) { SafeLog("ring signal failed", ex); }
+    }
+
+    /// <summary>Opens the command channel when a ring button is set and a ring would buzz or sound.</summary>
+    private void ArmRingChannel(bool newCall)
+    {
+        if (!RingButtons.AnyOn(_config.Haptics) || (RingerCue() is null && RingSoundChoice(_config.Haptics, 0, null) is null)) return;
+        lock (_ringChannelGate) { if (!_disposed) RingChannel.Arm(newCall); } // Dispose takes this gate too: nothing is armed after it
     }
 
     /// <summary>Plays the ring sound; set by the tray. Null (tests, no audio) means no ring sound.</summary>
@@ -480,11 +551,12 @@ public sealed partial class SlenderEngine : IDisposable
     }
 
     private IRingCommandChannel? _ringChannel;
+    private readonly object _ringChannelGate = new(); // the pipe server and the headset reader may both arm first
 
     /// <summary>Where answer/reject commands wait for the extension's poll; made at the first ring start with ring buttons set. Tests swap it.</summary>
     internal IRingCommandChannel RingChannel
     {
-        get => _ringChannel ??= new RingCommandServer();
+        get { lock (_ringChannelGate) return _ringChannel ??= new RingCommandServer(); }
         set => _ringChannel = value;
     }
 
@@ -495,14 +567,14 @@ public sealed partial class SlenderEngine : IDisposable
     private void OnAnyButton(object? sender, HookClickEventArgs e)
     {
         // A ring button's press is consumed by OnHookButton (which ends the ring); ending it here first would let that press through.
-        if (e.Button is { } b && _ringer?.IsRinging == true && RingButtons.Match(_config.Haptics, (ushort)b) is not null) return;
+        if (!_standDown && e.Button is { } b && _ringer?.IsRinging == true && RingButtons.Match(_config.Haptics, (ushort)b) is not null) return;
         _ringer?.OnClick();
     }
 
     /// <summary>While a call rings, the answer/reject button is taken: true when this press was one (the caller swallows it). Hook thread.</summary>
     private bool TryRingButton(ushort id)
     {
-        if (RingButtons.Match(_config.Haptics, id) is not { } command || _ringer is not { } session || !session.TryConsume()) return false;
+        if (RingButtons.Match(_config.Haptics, id) is not { } command || _ringer is not { } session || !session.TryConsume(command)) return false;
         RingChannel.Offer(command);
         return true;
     }
@@ -655,6 +727,7 @@ public sealed partial class SlenderEngine : IDisposable
 
     private void OnHookMove(object? sender, HookMoveEventArgs e)
     {
+        if (_standDown) return;
         try
         {
             bool live = _gestureRaw ? _gesture.IsLive(_clock()) : _gesture.Add(e.Dx, e.Dy, _clock());
@@ -748,6 +821,7 @@ public sealed partial class SlenderEngine : IDisposable
 
     private void OnHookButton(object? sender, HookButtonEventArgs e)
     {
+        if (_standDown) return;
         try
         {
             var id = (ushort)e.Button;
@@ -763,9 +837,13 @@ public sealed partial class SlenderEngine : IDisposable
                 if (action is ActionSpec.None) return;
                 if (action is ActionSpec.MouseButton m && string.Equals(m.Button, NativeName(e.Button), StringComparison.OrdinalIgnoreCase))
                     return; // the button's own behaviour: leave it to Windows
-                lock (_gate) _hookActive[id] = action;
+                lock (_gate) // recorded and queued in one step: a stand-down in between would queue the release before the press
+                {
+                    if (_standDown) return;
+                    _hookActive[id] = action;
+                    _queue.Post(() => RunHookAction(id, action, true));
+                }
                 e.Handled = true;
-                _queue.Post(() => RunHookAction(id, action, true));
             }
             else
             {
@@ -817,6 +895,7 @@ public sealed partial class SlenderEngine : IDisposable
     /// </summary>
     private void OnRotation(object? sender, ThumbWheelRotatedEventArgs e)
     {
+        if (_standDown) return;
         try
         {
             _lastRotation = _clock();
@@ -1377,37 +1456,37 @@ public sealed partial class SlenderEngine : IDisposable
         try
         {
             if (connected) EvaluateThumb(force: true, _clock()); // a reconnect re-applies the mouse's own desired wheel state
-            else
-            {
-                lock (_gate) { _thumbHid = false; _thumbWanted = false; } // the hook is the fallback until the device is back
-                _topSecond = null; // a held top button can never report its release
-                _queue.Post(() => _topPressed = false);
-                ReleaseHoldSoon("mouse disconnected");
-                if (_touch.Reset()) _queue.Post(() => HandleTouchUp(false));
-            }
-            if (!connected)
-            {
-                AbortGesture(); // a held gesture button can never be released once the device is gone
-                // The device is gone: its held controls will never report a release, so release their actions now.
-                KeyValuePair<ushort, ActionSpec>[] held;
-                lock (_gate) { held = [.. _active]; _active.Clear(); }
-                foreach (var (key, action) in held)
-                {
-                    if (action is ActionSpec.None) continue;
-                    try
-                    {
-                        if (action is ActionSpec.TapHold) { var id = key; _queue.Post(() => AbortTapHold(id)); }
-                        else if (action is ActionSpec.ActionsRing) RaiseRing(false);
-                        else _queue.Post(() => ReleaseHeld(action));
-                    }
-                    catch (Exception ex) { SafeLog("held control release failed", ex); }
-                }
-            }
+            else ReleaseAllInput();
             PublishStatus(connected);
             _dpiWriter.Reset(); // connected or not, what the mouse held is gone
             if (connected) { _ = FetchBatteryAsync(); _ = FetchDpiAsync(); QueueDpiApply(); }
         }
         catch (Exception ex) { SafeLog("connection handler failed", ex); }
+    }
+
+    /// <summary>The device is gone or let go: everything held is released now, because no release will be seen.</summary>
+    private void ReleaseAllInput()
+    {
+        lock (_gate) { _thumbHid = false; _thumbWanted = false; } // the hook is the fallback until the device is back
+        _topSecond = null; // a held top button can never report its release
+        _queue.Post(() => _topPressed = false);
+        ReleaseHoldSoon("mouse disconnected");
+        if (_touch.Reset()) _queue.Post(() => HandleTouchUp(false));
+        AbortGesture(); // a held gesture button can never be released once the device is gone
+        // The device is gone: its held controls will never report a release, so release their actions now.
+        KeyValuePair<ushort, ActionSpec>[] held;
+        lock (_gate) { held = [.. _active]; _active.Clear(); }
+        foreach (var (key, action) in held)
+        {
+            if (action is ActionSpec.None) continue;
+            try
+            {
+                if (action is ActionSpec.TapHold) { var id = key; _queue.Post(() => AbortTapHold(id)); }
+                else if (action is ActionSpec.ActionsRing) RaiseRing(false);
+                else _queue.Post(() => ReleaseHeld(action));
+            }
+            catch (Exception ex) { SafeLog("held control release failed", ex); }
+        }
     }
 
     /// <summary>
@@ -1474,7 +1553,7 @@ public sealed partial class SlenderEngine : IDisposable
         _hook.MouseMoved -= OnHookMove;
         _hook.AnyButtonPressed -= OnAnyButton;
         _ringer?.Dispose();
-        _ringChannel?.Dispose();
+        lock (_ringChannelGate) _ringChannel?.Dispose();
         AbortGesture();
         _foreground.Changed -= OnForegroundChanged;
         lock (_gate) { _foregroundDebounce?.Cancel(); _thumbRetry?.Cancel(); }

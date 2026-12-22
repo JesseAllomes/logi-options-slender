@@ -81,6 +81,8 @@ is roughly 10 MB, so the tray grows its gen0 to that size before it ever collect
 `Process.GetProcessesByName` (the Options+ check) was suspected and ruled out: ~3 KB managed allocation and ~6 ms CPU per
 call on this PC (613 processes, 9,495 threads).
 
+Options+ check since m70: the same call, every 30 s for the life of the tray (`OptionsPlusProbe`), **11-13 ms and 2,192 B a call**, about 35 s of CPU a day. A native Toolhelp snapshot allocated nothing but took 26-30 ms, so it was not used. Method: 50 calls each after 5 warm-up calls, Debug build, about 620 processes, 3 runs.
+
 ## Shipping the gen0 cap
 
 The tray is started from the Run key, so an environment variable is not an option; it must go in runtimeconfig.json.
@@ -331,7 +333,7 @@ Settings (`results-settings.csv`): see the Settings table above.
 
 Tray rewritten without WinForms and made NativeAOT-clean. Items #2, #3 and #4 above are done; the watchdog is new.
 
-- **Raw Win32 tray** (`TrayApplication`, `Native/Win32.cs`): hidden window, `Shell_NotifyIcon`, `WM_TIMER` timers (battery 5 min, keyboard 10 min, Options+ guard 30 s while paused, watchdog 60 s), `TrackPopupMenu` built on demand with the same items and text as before. Left click starts `Slender.Settings.exe --popover`; "Settings…" starts it without the flag. Worker-thread events reach the UI thread through a queue plus one posted message. Errors that used a balloon now go to the log. `UseWindowsForms` is false; the icon is a committed `slender.ico` (copper "S", 16-256 px) embedded with `ApplicationIcon` and loaded with `LoadImage` (resource id 32512, verified in the JIT and AOT builds).
+- **Raw Win32 tray** (`TrayApplication`, `Native/Win32.cs`): hidden window, `Shell_NotifyIcon`, `WM_TIMER` timers (battery 5 min, keyboard 10 min, Options+ guard 30 s, watchdog 60 s), `TrackPopupMenu` built on demand with the same items and text as before. Left click starts `Slender.Settings.exe --popover`; "Settings…" starts it without the flag. Worker-thread events reach the UI thread through a queue plus one posted message. Errors that used a balloon now go to the log. `UseWindowsForms` is false; the icon is a committed `slender.ico` (copper "S", 16-256 px) embedded with `ApplicationIcon` and loaded with `LoadImage` (resource id 32512, verified in the JIT and AOT builds).
 - **No reflection JSON**: `System.Text.Json` source generation for config.json (`ConfigJsonContext`, with the `ActionSpec` converter), status.json (`StatusJsonContext`) and sync.json (`SyncJsonContext`). `JsonSerializerIsReflectionEnabledByDefault=false` on the tray.
 - **ExcelBridge without late binding**: `ComDispatch` is a hand-written IDispatch client over raw interface pointers (`GetIDsOfNames` + `Invoke`, 24-byte VARIANT, DISPPARAMS with reversed arguments and named-argument ids, `DISPID_PROPERTYPUT`, EXCEPINFO scode mapped to `COMException` so the busy check still works). `AccessibleObjectFromWindow` returns an `IntPtr`. The WM_HSCROLL and Ctrl+PageUp/PageDown fallbacks are unchanged. Packing is unit-tested, and one test drives a real `Scripting.Dictionary` through it. Not exercised against a live Excel here.
 - **Memory watchdog** (`MemoryWatchdog`): every 60 s reads private bytes (`GetProcessMemoryInfo` `PrivateUsage`); logs once when it crosses 60 MB (re-arms after dropping below); above 100 MB for 3 consecutive checks it logs, leaves the message loop, disposes everything, releases the single-instance mutex, starts a new copy with the same arguments and exits. Constants only, no config. Tests use a fake reader.

@@ -35,7 +35,9 @@ public sealed class LogiMouse : LogiDeviceBase, ILogiMouse
 
     private bool _thumbDesired;
     private bool _thumbApplied;
+    private int _thumbOther = -1; // what another program last set the wheel to since our own last write: -1 nothing, 0 native, 1 diverted
     private bool? _thumbInvertDesired;
+    private byte _thumbInvertSent; // under State: the invert bit of our last wheel write
     private SmartShiftSetting? _smartShiftDesired;
     private bool? _smoothDesired;
     private int? _dpiDesired;
@@ -74,7 +76,7 @@ public sealed class LogiMouse : LogiDeviceBase, ILogiMouse
 
     protected override void ResetAppliedState()
     {
-        _thumbApplied = false;
+        // _thumbApplied stays until a native write: the device may still hold the divert.
         _hapticNow = -1;
     }
 
@@ -94,9 +96,8 @@ public sealed class LogiMouse : LogiDeviceBase, ILogiMouse
             thumb = _thumbDesired; invert = _thumbInvertDesired; smartShift = _smartShiftDesired; smooth = _smoothDesired; dpi = _dpiDesired;
             torque = _torqueDesired; force = _forceDesired; haptic = _hapticDesired;
         }
-        if (await TrySetThumbAsync(s, thumb, invert, ct).ConfigureAwait(false))
+        if (await WriteThumbAsync(s, thumb, invert, ct).ConfigureAwait(false)) // unanswered: what the wheel holds is unknown, so the undo stays due
         {
-            if (thumb) lock (State) _thumbApplied = true;
             await ReadThumbCapsAsync(s, ct).ConfigureAwait(false); // only when the wheel answered: no extra wait on a device without 0x2150
         }
         if (smartShift is { } ss) await TrySetSmartShiftAsync(s, ss, ct).ConfigureAwait(false);
@@ -494,17 +495,33 @@ public sealed class LogiMouse : LogiDeviceBase, ILogiMouse
         catch (HidppException) { }
     }
 
-    private static async Task<bool> TrySetThumbAsync(Session s, bool diverted, bool? invertWanted, CancellationToken ct)
+    private async Task<bool> TrySetThumbAsync(Session s, bool diverted, bool? invertWanted, CancellationToken ct)
     {
         try
         {
             // Invert comes from config when set; otherwise keep the device's current bit (getConfig p[1] bit0).
             var current = await s.Device.CallAsync(FeatureId.ThumbWheel, 1, ReadOnlyMemory<byte>.Empty, ct).ConfigureAwait(false);
             var invert = invertWanted is { } w ? (byte)(w ? 1 : 0) : (byte)(current.Params[1] & 0x01);
+            lock (State) _thumbInvertSent = invert;
             await s.Device.CallAsync(FeatureId.ThumbWheel, 2, new byte[] { diverted ? (byte)1 : (byte)0, invert, 0 }, ct).ConfigureAwait(false);
             return true;
         }
         catch (HidppException) { return false; }
+    }
+
+    /// <summary>Our own wheel write: it forgets what another program set before it.</summary>
+    private async Task<bool> WriteThumbAsync(Session s, bool diverted, bool? invert, CancellationToken ct)
+    {
+        lock (State)
+        {
+            _thumbOther = -1;
+            if (diverted) _thumbApplied = true; // before the write: one cut off or unanswered on the wire must still be undone
+        }
+        bool accepted = await TrySetThumbAsync(s, diverted, invert, ct).ConfigureAwait(false);
+        // A native set seen while our divert was on the wire: both were in flight, and undoing then is harmless.
+        if (accepted && diverted) lock (State) if (_thumbOther == 0) _thumbOther = -1;
+        if (accepted && !diverted) lock (State) _thumbApplied = false;
+        return accepted;
     }
 
     public Task SetDivertedControlsAsync(IReadOnlyCollection<ushort> controlIds, CancellationToken ct) =>
@@ -523,7 +540,7 @@ public sealed class LogiMouse : LogiDeviceBase, ILogiMouse
             lock (State) { _thumbInvertDesired = invert; diverted = _thumbDesired; }
             var s = CurrentSession;
             if (s == null || !IsConnected) return;
-            await TrySetThumbAsync(s, diverted, invert, ct).ConfigureAwait(false);
+            await WriteThumbAsync(s, diverted, invert, ct).ConfigureAwait(false);
         }
         finally { Gate.Release(); }
     }
@@ -549,8 +566,16 @@ public sealed class LogiMouse : LogiDeviceBase, ILogiMouse
                 lock (State) _thumbDesired = diverted;
                 return false;
             }
-            if (!await TrySetThumbAsync(s, diverted, invert, ct).ConfigureAwait(false)) return false;
-            lock (State) { _thumbDesired = diverted; _thumbApplied = diverted; }
+            lock (State)
+            {
+                if (_thumbOther == 1) // another program has the wheel: its events reach us too, and an app switch must not take it away
+                {
+                    _thumbDesired = diverted;
+                    return true;
+                }
+            }
+            if (!await WriteThumbAsync(s, diverted, invert, ct).ConfigureAwait(false)) return false;
+            lock (State) _thumbDesired = diverted;
             return true;
         }
         finally { Gate.Release(); }
@@ -628,11 +653,33 @@ public sealed class LogiMouse : LogiDeviceBase, ILogiMouse
         return new ThumbWheelEvent(rotation, (flags & 0x02) != 0, (flags & 0x04) != 0, (flags & 0x08) != 0, p[4]);
     }
 
-    protected override async Task UndoOnDisposeAsync(Session s, CancellationToken ct)
+    protected override async Task UndoOnDisposeAsync(Session s, bool answers, CancellationToken ct)
     {
         bool thumb;
         bool? invert;
-        lock (State) { thumb = _thumbApplied; invert = _thumbInvertDesired; }
-        if (thumb) await TrySetThumbAsync(s, false, invert, ct).ConfigureAwait(false);
+        int other;
+        byte sent;
+        lock (State) { thumb = _thumbApplied; invert = _thumbInvertDesired; other = _thumbOther; sent = _thumbInvertSent; }
+        if (!thumb || other != -1) return;
+        if (answers)
+        {
+            try
+            {
+                using var step = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                step.CancelAfter(Options.DisposeUndivertBudget / 3);
+                await TrySetThumbAsync(s, false, invert, step.Token).ConfigureAwait(false);
+                return;
+            }
+            catch (OperationCanceledException) { } // no answer: send it without waiting
+        }
+        var bit = invert is { } w ? (byte)(w ? 1 : 0) : sent;
+        try { await s.Device.SendAsync(FeatureId.ThumbWheel, 2, new byte[] { 0, bit, 0 }, ct).ConfigureAwait(false); }
+        catch (HidppException) { }
+    }
+
+    protected override void NoteOtherProgramElsewhere(Session s, HidppMessage msg)
+    {
+        if (msg.Function == 2 && s.Device.TryGetCachedIndex(FeatureId.ThumbWheel, out var thumb) && thumb != 0 && msg.FeatureIndex == thumb)
+            lock (State) _thumbOther = msg.Params[0] & 1;
     }
 }

@@ -16,22 +16,6 @@ static class Program
     /// <summary>Measurement switch: no HID devices, inert hook. Never used in normal running.</summary>
     public const string NoDevicesArgument = "--no-devices";
 
-    private static bool IsOptionsPlusRunning()
-    {
-        Process[] found = Process.GetProcessesByName(StatusPublisher.OptionsPlusProcess);
-        try
-        {
-            return found.Length > 0;
-        }
-        finally
-        {
-            foreach (Process p in found)
-            {
-                p.Dispose();
-            }
-        }
-    }
-
     [STAThread]
     static int Main(string[] args)
     {
@@ -143,16 +127,20 @@ static class Program
         keyboard.LogSink = log.Info;
         using var keys = new KeyboardRouter(keyboard, foreground, executor, config, log);
 
-        // Options+ and Slender must never both own HID++ diverts (docs/switch-over.md): the engines wait for it to go.
-        var guard = new OptionsPlusGuard(IsOptionsPlusRunning, () =>
-        {
-            engine.Start();
-            keys.Start();
-        });
+        // Options+ and Slender must never both own HID++ diverts (docs/switch-over.md): the engines wait for it to go, and let go
+        // when it comes back. One failing must not leave the other holding on, so each call is guarded on its own.
+        void Each(Action mouseSide, Action keyboardSide) => OptionsPlusGuard.Both(mouseSide, keyboardSide, e => log.Error("Options+ guard: mouse", e));
+        var guard = new OptionsPlusGuard(() => OptionsPlusProbe.IsRunning(),
+            startEngines: () => Each(engine.Start, keys.Start),
+            standDown: () => Each(engine.StandDown, keys.StandDown),
+            takeBack: () => Each(engine.TakeBack, keys.TakeBack),
+            onError: e => log.Error("Options+ guard failed", e));
 
         var watchdog = new MemoryWatchdog(MemoryWatchdog.ReadCurrentPrivateBytes, log.Info);
         using var app = new TrayApplication(store, mouse, startup, foreground: foreground, log: log, keyboard: keyboard, guard: guard,
             watchdog: watchdog, statusPath: Path.Combine(SyncPaths.StateDirectory, "status.json"));
+        mouse.OtherProgramSeen += (_, _) => app.CheckOptionsPlusNow();
+        keyboard.OtherProgramSeen += (_, _) => app.CheckOptionsPlusNow();
         // Device registry (m52): Windows pushes HID arrival/removal, each device module runs only while its device is around, and
         // status.json says which devices are active, sleeping or disconnected. The Logi modules wrap the existing HID++ loops
         // unchanged; an arrival only cuts their reconnect wait short. Disposed before the app, the presence source after it.
@@ -174,10 +162,10 @@ static class Program
         // Button presses run their bound action on the thread pool, never on the module's read thread.
         using var yealinkRouter = yealinkModule is null ? null
             : new Slender.Yealink.YealinkRouter(yealinkModule, executor, () => engine.Config.Yealink, a => ThreadPool.QueueUserWorkItem(_ => a()), log.Info);
-        // Galaxy Buds4 Pro: in-process, connects (RFCOMM) only while the buds are present; holds nothing while stopped.
+        // Galaxy Buds4 Pro: in-process, connects (RFCOMM) only while Windows says the buds are connected; holds nothing while stopped.
         using var budsModule = registry is null ? null : new Slender.GalaxyBuds.BudsModule(new Slender.GalaxyBuds.Windows.WindowsBudsTransport(),
             Slender.GalaxyBuds.Windows.BudsConnectHint.PairedAddress, registry.ReportLink, registry.ReportFault, log.Info,
-            connectHint: Slender.GalaxyBuds.Windows.BudsConnectHint.Create);
+            connectHint: Slender.GalaxyBuds.Windows.BudsConnectHint.Create, isConnected: Slender.GalaxyBuds.Windows.BudsConnection.IsConnected);
         if (registry is not null)
         {
             registry.Register(mouseModule!);

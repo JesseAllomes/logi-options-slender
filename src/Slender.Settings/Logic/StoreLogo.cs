@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Slender.Engine;
 
 namespace Slender.Settings.Logic;
 
@@ -8,9 +9,12 @@ public static partial class StoreLogo
     [GeneratedRegex(@"(?:Square44x44Logo|Square150x150Logo)\s*=\s*""([^""]+)""", RegexOptions.IgnoreCase)]
     private static partial Regex ManifestLogo();
 
-    /// <summary>The package folder for an exe under ...\WindowsApps\&lt;package&gt;\, or null.</summary>
-    public static string? PackageDirectory(string exePath)
+    /// <summary>The package folder for an exe under ...\WindowsApps\&lt;package&gt;\ (the updated one if the app has moved on), or null.</summary>
+    public static string? PackageDirectory(string exePath) => PackageDirectory(exePath, t => StoreAppPath.Current(t));
+
+    public static string? PackageDirectory(string exePath, Func<string, string> resolve)
     {
+        exePath = resolve(exePath);
         const string marker = @"\WindowsApps\";
         int i = exePath.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
         if (i < 0)

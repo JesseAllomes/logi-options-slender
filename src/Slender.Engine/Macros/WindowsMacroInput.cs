@@ -4,7 +4,7 @@ using Slender.Engine.Native;
 namespace Slender.Engine.Macros;
 
 /// <summary>SendInput for macros: the existing key and button senders plus pointer moves and the Esc check. Never throws.</summary>
-public sealed class WindowsMacroInput(IShellLauncher? shell = null, ILog? log = null) : IMacroInput
+public sealed class WindowsMacroInput(IShellLauncher? shell = null, ILog? log = null, Func<string, string>? resolve = null) : IMacroInput
 {
     private const uint MouseMove = 0x0001, MouseAbsolute = 0x8000, MouseVirtualDesk = 0x4000;
     private const int SmXVirtual = 76, SmYVirtual = 77, SmCxVirtual = 78, SmCyVirtual = 79;
@@ -12,6 +12,7 @@ public sealed class WindowsMacroInput(IShellLauncher? shell = null, ILog? log = 
 
     private readonly IShellLauncher _shell = shell ?? new ShellLauncher();
     private readonly ILog _log = log ?? NullLog.Instance;
+    private readonly Func<string, string> _resolve = resolve ?? (t => StoreAppPath.Current(t));
 
     public bool KeyDown(KeyStroke key) => KeyInjector.SendKeyEvents([new KeyEvent(key, false)]);
 
@@ -54,7 +55,7 @@ public sealed class WindowsMacroInput(IShellLauncher? shell = null, ILog? log = 
 
     public void Launch(string target, string? arguments)
     {
-        try { _shell.Open(target, arguments); }
+        try { _shell.Open(_resolve(target), arguments); }
         catch (Exception ex) { _log.Error($"macro launch '{target}' failed", ex); }
     }
 

@@ -605,6 +605,7 @@ public sealed partial class MainWindow
     /// <summary>The image to draw for a "file:" icon: the image itself, or the icon extracted from an exe or shortcut.</summary>
     private async Task<string?> RingFileIconAsync(string path)
     {
+        path = Slender.Engine.StoreAppPath.Current(path); // a Store app's folder moves with every update
         if (!File.Exists(path))
         {
             return null;

@@ -19,6 +19,7 @@ internal static partial class NativeMethods
     public const int WM_XBUTTONDOWN = 0x020B;
     public const int WM_XBUTTONUP = 0x020C;
     public const uint WM_QUIT = 0x0012;
+    public const uint WM_HOOKSYNC = 0x8001; // WM_APP + 1, posted to our own hook thread only
     public const uint WM_HSCROLL = 0x0114;
     public const nint SB_LINELEFT = 0;
     public const nint SB_LINERIGHT = 1;

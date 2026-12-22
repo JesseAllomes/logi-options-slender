@@ -1,4 +1,5 @@
 using Slender.Engine;
+using Slender.Engine.Native;
 
 namespace Slender.Tests.Engine;
 
@@ -56,6 +57,20 @@ public class HookPairingTests
     }
 
     [Fact]
+    public void A_reset_forgets_a_swallowed_press()
+    {
+        var p = new HookButtonPairing();
+        Assert.True(Run(p, HookButton.Back, true, a => a.Handled = true));
+        p.Reset(); // the hook went out; the release and a whole new press were never seen
+        Assert.False(Run(p, HookButton.Back, false, null));
+
+        var ring = new RingButtonPairing();
+        Assert.True(ring.OnMessage(NativeMethods.WM_LBUTTONDOWN, 1000, capture: true).Swallow);
+        ring.Reset();
+        Assert.False(ring.OnMessage(NativeMethods.WM_LBUTTONUP, 1100, capture: false).Swallow);
+    }
+
+    [Fact]
     public void NoHandlersPassesThrough()
     {
         var p = new HookButtonPairing();
@@ -73,4 +88,28 @@ public class HookPairingTests
 
     [Fact]
     public void UnknownXButtonIsIgnored() => Assert.Null(LowLevelMouseHook.ToButton(0x020B, 3u << 16));
+
+    [Theory]
+    [InlineData(false, false, true)]
+    [InlineData(false, true, true)]
+    [InlineData(true, false, false)]
+    [InlineData(true, true, true)]
+    public void The_hook_is_wanted_unless_passive_without_a_click_watch(bool passive, bool clickWatch, bool wanted) =>
+        Assert.Equal(wanted, LowLevelMouseHook.HookWanted(passive, clickWatch));
+
+    [Fact]
+    public void Putting_the_hook_back_retries_and_gives_up()
+    {
+        int installs = 0;
+        var waits = new List<int>();
+        Assert.Equal((nint)0, LowLevelMouseHook.PutBack(() => { installs++; return 0; }, waits.Add));
+        Assert.Equal(5, installs);
+        Assert.Equal([200, 200, 200, 200], waits);
+
+        installs = 0;
+        waits.Clear();
+        Assert.Equal((nint)7, LowLevelMouseHook.PutBack(() => ++installs == 3 ? 7 : 0, waits.Add));
+        Assert.Equal(3, installs);
+        Assert.Equal([200, 200], waits);
+    }
 }

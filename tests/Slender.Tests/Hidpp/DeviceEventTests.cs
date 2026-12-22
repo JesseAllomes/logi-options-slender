@@ -240,6 +240,7 @@ public class DeviceEventTests
         t.Inject(Event(FakeDevice.HiRes, 1, 0x00));
         await Wait.UntilAsync(() => mouse.WheelMode == WheelMode.FreeSpin);
 
+        await Wait.UntilAsync(() => { lock (seen) return seen.Count >= 4; }); // the mode is stored just before its event is raised
         lock (seen) Assert.Equal([WheelMode.Ratchet, WheelMode.FreeSpin, WheelMode.Ratchet, WheelMode.FreeSpin], seen);
     }
 

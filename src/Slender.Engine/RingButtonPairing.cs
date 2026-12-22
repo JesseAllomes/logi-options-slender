@@ -18,6 +18,9 @@ internal sealed class RingButtonPairing
     private bool _leftSwallowed, _rightSwallowed;
     private uint _leftTime, _rightTime;
 
+    /// <summary>The hook was taken out: releases may be missed from here, so no press before it may swallow a later release.</summary>
+    public void Reset() => _leftSwallowed = _rightSwallowed = false;
+
     /// <param name="msg">The WM_* mouse message.</param>
     /// <param name="timeMs">The message's own timestamp in milliseconds.</param>
     /// <param name="capture">Whether ring capture is currently on.</param>

@@ -61,6 +61,9 @@ public abstract class LogiDeviceBase : IDisposable
         public HidppChannel Channel { get; } = channel;
         public HidppDevice Device { get; } = device;
         public int Ended;
+        /// <summary>Cancelled by stand-down (or shutdown) as well as ending this connection.</summary>
+        public CancellationToken Token;
+        public Task? Undo; // under State: the one undo of this session, shared by stand-down and dispose
     }
 
     private readonly IHidppTransportFactory _factory;
@@ -70,6 +73,13 @@ public abstract class LogiDeviceBase : IDisposable
     private readonly HashSet<ushort> _appliedDiverts = [];
     private HashSet<ushort> _desiredRawXy = [];
     private readonly HashSet<ushort> _appliedRawXy = []; // subset of _appliedDiverts whose divert also carries raw XY
+    /// <summary>Under State: controls whose divert on the device may be ours. Added before the write, removed only when an undivert was accepted; this is what an undo covers.</summary>
+    private readonly HashSet<ushort> _mayBeDiverted = [];
+    /// <summary>
+    /// Under State: controls another program has diverted since our own last write. An undo and an app switch leave these alone; only a
+    /// full re-apply (a connect, a wake) takes them again.
+    /// </summary>
+    private readonly HashSet<ushort> _takenByOther = [];
     private HashSet<ushort> _held = [];
     private volatile Session? _session;
     private volatile bool _connected;
@@ -81,6 +91,11 @@ public abstract class LogiDeviceBase : IDisposable
     private readonly NotificationLogLimiter _logLimiter;
     private long _lastApplyEnd = long.MinValue / 2;
     private int _reapplyPending;
+    private long _otherSeenAt = long.MinValue / 2; // reader thread only
+    private readonly object _standLock = new();
+    private volatile bool _standDown;
+    private TaskCompletionSource? _resume;            // under _standLock: the loop waiting for TakeBack
+    private CancellationTokenSource? _iterationCts;   // under _standLock: the current connect/monitor pass
 
     protected LogiDeviceBase(IHidppTransportFactory factory, LogiDeviceOptions options)
     {
@@ -116,7 +131,8 @@ public abstract class LogiDeviceBase : IDisposable
     protected object State { get; } = new();
 
     protected LogiDeviceOptions Options => _options;
-    protected Session? CurrentSession => _session;
+    /// <summary>The open session, or null when there is none or the device is let go (nothing may be sent then).</summary>
+    protected Session? CurrentSession => _standDown ? null : _session;
 
     /// <summary>
     /// The running firmware: the active firmware entity of 0x0003 as "NAME major.minor.build" (Solaar hidpp20.py get_firmware
@@ -163,11 +179,17 @@ public abstract class LogiDeviceBase : IDisposable
     /// <summary>Notifications other than 0x1B04 diverted-control events, 0x1D4B and 0x0020. Returns true when the subclass handled it.</summary>
     protected virtual bool HandleOtherNotification(Session s, HidppMessage msg) => false;
 
+    /// <summary>A reply to another program's request on a feature the base does not know (reader thread).</summary>
+    protected virtual void NoteOtherProgramElsewhere(Session s, HidppMessage msg) { }
+
     /// <summary>Called after a session ended (device state is gone), outside the state lock.</summary>
     protected virtual void OnSessionEnded() { }
 
-    /// <summary>Best-effort extra undo on dispose, within the budget token.</summary>
-    protected virtual Task UndoOnDisposeAsync(Session s, CancellationToken ct) => Task.CompletedTask;
+    /// <summary>
+    /// Best-effort extra undo on dispose, within the budget token. <paramref name="answers"/> false: the device did not answer an
+    /// undivert, send without waiting.
+    /// </summary>
+    protected virtual Task UndoOnDisposeAsync(Session s, bool answers, CancellationToken ct) => Task.CompletedTask;
 
     public Task StartAsync(CancellationToken ct)
     {
@@ -180,6 +202,37 @@ public abstract class LogiDeviceBase : IDisposable
         return Task.CompletedTask;
     }
 
+    // ---- stand down ---------------------------------------------------------------------------
+
+    /// <summary>
+    /// Lets go of the device: diverts are undone, the HID handle closed and nothing more is sent until <see cref="TakeBack"/>.
+    /// Thread-safe, repeatable, returns at once (the run loop does the work).
+    /// </summary>
+    public void StandDown()
+    {
+        CancellationTokenSource? iteration;
+        lock (_standLock)
+        {
+            if (_disposed != 0 || _standDown) return;
+            _standDown = true;
+            iteration = _iterationCts;
+        }
+        // Not Cancel(): the loop's continuation (the undo writes) must not run on the caller's thread.
+        try { _ = iteration?.CancelAsync(); }
+        catch (ObjectDisposedException) { } // that pass has just ended; the loop sees the flag next
+    }
+
+    /// <summary>Ends <see cref="StandDown"/>: the loop connects again at once and re-applies everything. Thread-safe, repeatable.</summary>
+    public void TakeBack()
+    {
+        lock (_standLock)
+        {
+            _standDown = false;
+            _resume?.TrySetResult();
+            _resume = null;
+        }
+    }
+
     // ---- connect / monitor loop -------------------------------------------------------------
 
     private async Task RunAsync(CancellationToken ct)
@@ -187,32 +240,109 @@ public abstract class LogiDeviceBase : IDisposable
         var backoff = _options.BackoffInitial;
         while (!ct.IsCancellationRequested)
         {
+            CancellationTokenSource? iteration = null;
+            Task? resume = null;
+            lock (_standLock)
+            {
+                if (_standDown) resume = (_resume ??= new(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
+                else _iterationCts = iteration = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            }
+            if (iteration == null)
+            {
+                try { await resume!.WaitAsync(ct).ConfigureAwait(false); } // no timer; Wake() does not end this
+                catch (OperationCanceledException) { break; }
+                backoff = _options.BackoffInitial;
+                continue;
+            }
+
+            using var pass = iteration;
+            var token = pass.Token;
             Session? session = null;
             bool established = false;
             try
             {
-                session = await ConnectAsync(ct).ConfigureAwait(false);
+                session = await ConnectAsync(token).ConfigureAwait(false);
                 if (session != null)
                 {
                     established = true;
-                    await MonitorAsync(session, ct).ConfigureAwait(false);
+                    await MonitorAsync(session, token).ConfigureAwait(false);
                 }
             }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
             catch (Exception ex) { Debug.WriteLine($"{Name} loop: {ex.Message}"); }
             finally
             {
-                if (session != null) EndSession(session);
+                if (session != null) await CloseAsync(session).ConfigureAwait(false);
             }
 
+            if (ct.IsCancellationRequested) break;
             var wait = established ? _options.BackoffInitial : backoff;
             backoff = established ? _options.BackoffInitial : TimeSpan.FromTicks(Math.Min(backoff.Ticks * 2, _options.BackoffMax.Ticks));
             try
             {
-                if (await WaitBackoffAsync(wait, ct).ConfigureAwait(false)) backoff = _options.BackoffInitial;
+                if (await WaitBackoffAsync(wait, token).ConfigureAwait(false)) backoff = _options.BackoffInitial;
             }
-            catch (OperationCanceledException) { break; }
+            catch (OperationCanceledException)
+            {
+                if (ct.IsCancellationRequested) break;
+                backoff = _options.BackoffInitial; // stood down during the wait
+            }
         }
+    }
+
+    /// <summary>Ends a session, first undoing the diverts when it ends because the device is being let go.</summary>
+    private async Task CloseAsync(Session s)
+    {
+        if (s.Ended == 0 && (_standDown || s.Token.IsCancellationRequested))
+        {
+            try
+            {
+                // Under the gate, and the channel closed before it is released: a write already queued cannot follow the undo.
+                await Gate.WaitAsync(_cts.Token).ConfigureAwait(false);
+                try
+                {
+                    await UndoAsync(s).ConfigureAwait(false);
+                    s.Channel.Dispose();
+                }
+                finally { Gate.Release(); }
+            }
+            catch (OperationCanceledException) { } // disposing: Dispose undoes
+        }
+        EndSession(s);
+    }
+
+    /// <summary>Undoes what was applied to the device, best effort within the budget. Once per session.</summary>
+    private Task UndoAsync(Session s)
+    {
+        lock (State) return s.Undo ??= Task.Run(async () =>
+        {
+            try
+            {
+                using var budget = new CancellationTokenSource(_options.DisposeUndivertBudget);
+                ushort[] applied;
+                lock (State) applied = [.. _mayBeDiverted];
+                bool answers = true;
+                foreach (var cid in applied)
+                {
+                    lock (State) if (_takenByOther.Contains(cid)) continue;
+                    if (answers)
+                    {
+                        try
+                        {
+                            using var step = CancellationTokenSource.CreateLinkedTokenSource(budget.Token);
+                            step.CancelAfter(_options.DisposeUndivertBudget / 3);
+                            if (await TrySetDivertAsync(s, cid, false, step.Token).ConfigureAwait(false))
+                                lock (State) _mayBeDiverted.Remove(cid);
+                            continue;
+                        }
+                        catch (OperationCanceledException) { answers = false; } // no answer: send this one again and the rest without waiting
+                    }
+                    await SendUndivertAsync(s, cid, budget.Token).ConfigureAwait(false);
+                }
+                await UndoOnDisposeAsync(s, answers, budget.Token).ConfigureAwait(false);
+            }
+            catch (Exception ex) { Debug.WriteLine($"{Name} undivert: {ex.Message}"); }
+        });
     }
 
     private readonly object _wakeLock = new();
@@ -283,11 +413,12 @@ public abstract class LogiDeviceBase : IDisposable
             }
             if (device == null) return null;
 
-            session = new Session(channel, device);
+            session = new Session(channel, device) { Token = ct };
             channel.Notification += OnNotification;
             _session = session;
             await ResolveEventFeaturesAsync(session, ct).ConfigureAwait(false);
             await ApplyAllAsync(session, ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
             _connected = true;
             RaiseConnection(true);
             return session;
@@ -295,12 +426,12 @@ public abstract class LogiDeviceBase : IDisposable
         catch (Exception ex) when (ex is HidppException or ObjectDisposedException)
         {
             Debug.WriteLine($"{Name} connect: {ex.Message}");
-            if (session != null) EndSession(session); else channel.Dispose();
+            if (session != null) await CloseAsync(session).ConfigureAwait(false); else channel.Dispose();
             return null;
         }
         catch
         {
-            if (session != null) EndSession(session); else channel.Dispose();
+            if (session != null) await CloseAsync(session).ConfigureAwait(false); else channel.Dispose();
             throw;
         }
     }
@@ -383,6 +514,7 @@ public abstract class LogiDeviceBase : IDisposable
         await Gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
+            if (_standDown) return;
             await ApplyBeforeDivertsAsync(s, ct).ConfigureAwait(false);
 
             ushort[] desired;
@@ -391,6 +523,7 @@ public abstract class LogiDeviceBase : IDisposable
             {
                 _appliedDiverts.Clear();
                 _appliedRawXy.Clear();
+                _takenByOther.Clear();
                 ResetAppliedState();
                 desired = [.. _desiredDiverts];
                 rawWanted = [.. _desiredRawXy];
@@ -400,8 +533,8 @@ public abstract class LogiDeviceBase : IDisposable
             // Another driver (Options+) may have left controls diverted; a diverted control we do not handle is
             // dead, so put everything we do not want back to native.
             foreach (var cid in KnownDivertableControls)
-                if (Array.IndexOf(desired, cid) < 0)
-                    await TrySetDivertAsync(s, cid, false, ct).ConfigureAwait(false);
+                if (Array.IndexOf(desired, cid) < 0 && await TrySetDivertAsync(s, cid, false, ct).ConfigureAwait(false))
+                    lock (State) _mayBeDiverted.Remove(cid);
 
             await ApplyAfterDivertsAsync(s, ct).ConfigureAwait(false);
         }
@@ -414,9 +547,7 @@ public abstract class LogiDeviceBase : IDisposable
 
     protected static async Task<bool> TrySetDivertAsync(Session s, ushort cid, bool divert, CancellationToken ct, bool rawXy = false)
     {
-        // Undiverting a raw-XY-capable control also clears raw XY (valid bit set, value 0), so a raw divert can never be left behind.
-        var flags = divert ? (rawXy ? DivertRawXyFlags : DivertFlags)
-            : HidppAllowlist.RawXyControls.Contains(cid) ? UndivertRawXyFlags : UndivertFlags;
+        var flags = divert ? (rawXy ? DivertRawXyFlags : DivertFlags) : UndivertFlagsFor(cid);
         try
         {
             await s.Device.CallAsync(FeatureId.ReprogControlsV4, 3,
@@ -426,6 +557,20 @@ public abstract class LogiDeviceBase : IDisposable
         catch (HidppException) { return false; }
     }
 
+    /// <summary>The undivert write of <see cref="TrySetDivertAsync"/>, without waiting for the answer.</summary>
+    private static async Task SendUndivertAsync(Session s, ushort cid, CancellationToken ct)
+    {
+        try
+        {
+            await s.Device.SendAsync(FeatureId.ReprogControlsV4, 3,
+                new byte[] { (byte)(cid >> 8), (byte)cid, UndivertFlagsFor(cid), 0, 0 }, ct).ConfigureAwait(false);
+        }
+        catch (HidppException) { }
+    }
+
+    // Undiverting a raw-XY-capable control also clears raw XY (valid bit set, value 0), so a raw divert can never be left behind.
+    private static byte UndivertFlagsFor(ushort cid) => HidppAllowlist.RawXyControls.Contains(cid) ? UndivertRawXyFlags : UndivertFlags;
+
     /// <summary>
     /// Diverts one control, with raw XY when wanted and allowed. A failed raw-XY divert falls back to the plain divert so the
     /// button still works (the engine then uses the mouse-hook gesture path). Records the applied state.
@@ -433,6 +578,7 @@ public abstract class LogiDeviceBase : IDisposable
     private async Task ApplyDivertAsync(Session s, ushort cid, bool rawXy, CancellationToken ct)
     {
         rawXy &= HidppAllowlist.RawXyControls.Contains(cid);
+        lock (State) { _mayBeDiverted.Add(cid); _takenByOther.Remove(cid); }
         if (rawXy && await TrySetDivertAsync(s, cid, true, ct, rawXy: true).ConfigureAwait(false))
         {
             lock (State) { _appliedDiverts.Add(cid); _appliedRawXy.Add(cid); }
@@ -462,19 +608,21 @@ public abstract class LogiDeviceBase : IDisposable
             {
                 _desiredDiverts = wanted;
                 _desiredRawXy = rawWanted;
-                toUndivert = [.. _appliedDiverts.Where(c => !wanted.Contains(c))];
+                toUndivert = [.. _appliedDiverts.Where(c => !wanted.Contains(c) && !_takenByOther.Contains(c))];
                 // Also re-divert a control whose raw-XY state must change (plain <-> raw XY).
-                toDivert = [.. wanted.Where(c => !_appliedDiverts.Contains(c) || _appliedRawXy.Contains(c) != rawWanted.Contains(c))];
+                toDivert = [.. wanted.Where(c => !_takenByOther.Contains(c)
+                    && (!_appliedDiverts.Contains(c) || _appliedRawXy.Contains(c) != rawWanted.Contains(c)))];
             }
-            var s = _session;
+            var s = CurrentSession;
             if (s == null || !_connected) return;
             foreach (var cid in toUndivert)
             {
+                if (_standDown) return;
                 if (await TrySetDivertAsync(s, cid, false, ct).ConfigureAwait(false))
-                    lock (State) { _appliedDiverts.Remove(cid); _appliedRawXy.Remove(cid); }
+                    lock (State) { _appliedDiverts.Remove(cid); _appliedRawXy.Remove(cid); _mayBeDiverted.Remove(cid); }
             }
             foreach (var cid in toDivert)
-                await ApplyDivertAsync(s, cid, rawWanted.Contains(cid), ct).ConfigureAwait(false);
+                if (!_standDown) await ApplyDivertAsync(s, cid, rawWanted.Contains(cid), ct).ConfigureAwait(false);
         }
         finally { Gate.Release(); }
     }
@@ -483,7 +631,7 @@ public abstract class LogiDeviceBase : IDisposable
 
     public async Task<BatteryStatus?> GetBatteryAsync(CancellationToken ct)
     {
-        var s = _session;
+        var s = CurrentSession;
         if (s == null || !_connected) return null;
         try
         {
@@ -560,6 +708,13 @@ public abstract class LogiDeviceBase : IDisposable
     {
         var s = _session;
         if (s == null || msg.SwId == s.Channel.SwId) return; // our own late response, not an event
+        if (msg.SwId != 0)
+        {
+            NoteOtherProgram(s, msg); // a reply to another program's request, never an event
+            RaiseOtherProgramSeen();
+            return;
+        }
+        if (_standDown) return; // nothing may be sent in answer; ending the session releases what is held
 
         if (s.Device.TryGetCachedIndex(FeatureId.ReprogControlsV4, out var reprog) && msg.FeatureIndex == reprog && msg.Function == 0)
             HandleControls(ParseDivertedControls(msg));
@@ -572,6 +727,46 @@ public abstract class LogiDeviceBase : IDisposable
         else if (HandleBatteryEvent(s, msg)) { }
         else if (!HandleOtherNotification(s, msg))
             LogUnhandled(s, msg);
+    }
+
+    /// <summary>
+    /// Raised (reader thread, at most once a second) when another program talks to this device: Options+ may just have started, so the
+    /// tray looks at once instead of at its next check.
+    /// </summary>
+    public event EventHandler? OtherProgramSeen;
+
+    private void RaiseOtherProgramSeen()
+    {
+        long now = _options.Clock();
+        if (_standDown || now - _otherSeenAt < 1000) return;
+        _otherSeenAt = now;
+        try { OtherProgramSeen?.Invoke(this, EventArgs.Empty); }
+        catch (Exception ex) { Debug.WriteLine($"{Name} OtherProgramSeen handler threw: {ex.Message}"); }
+    }
+
+    /// <summary>
+    /// Undo only what is still ours: a setter reply of another program that comes after our own last write means that program
+    /// has the control, so an undo leaves it (0x1B04 fn3 repeats the request in its reply: cid hi, cid lo, flags). Reader thread.
+    /// </summary>
+    private void NoteOtherProgram(Session s, HidppMessage msg)
+    {
+        if (!s.Device.TryGetCachedIndex(FeatureId.ReprogControlsV4, out var reprog) || reprog == 0 || msg.FeatureIndex != reprog)
+        {
+            NoteOtherProgramElsewhere(s, msg);
+            return;
+        }
+        if (msg.Function != 3) return;
+        ushort cid = (ushort)((msg.Params[0] << 8) | msg.Params[1]);
+        byte flags = msg.Params[2];
+        bool changed;
+        lock (State)
+        {
+            // It must have set every bit we set (valid bits 0x02 divert, 0x20 raw XY), or part of ours would be left behind.
+            byte need = _desiredRawXy.Contains(cid) ? UndivertRawXyFlags : UndivertFlags;
+            if ((flags & need) != need) return;
+            changed = (flags & 0x01) != 0 ? _takenByOther.Add(cid) : _takenByOther.Remove(cid);
+        }
+        if (changed) Log($"another program set control 0x{cid:X4} (flags 0x{flags:X2})");
     }
 
     /// <summary>
@@ -664,9 +859,10 @@ public abstract class LogiDeviceBase : IDisposable
         {
             try
             {
-                if (_disposed != 0 || !ReferenceEquals(_session, s) || s.Ended != 0) return;
+                if (_disposed != 0 || _standDown || !ReferenceEquals(_session, s) || s.Ended != 0) return;
                 Interlocked.Exchange(ref _reapplyPending, 0); // an event from here on queues one more pass
-                await ApplyAllAsync(s, _cts.Token).ConfigureAwait(false);
+                await ApplyAllAsync(s, s.Token).ConfigureAwait(false);
+                if (_standDown) return;
                 bool wasAway = !_connected;
                 _connected = true;
                 Log($"re-applied device state ({reason})");
@@ -838,14 +1034,7 @@ public abstract class LogiDeviceBase : IDisposable
         {
             try
             {
-                Task.Run(async () =>
-                {
-                    using var budget = new CancellationTokenSource(_options.DisposeUndivertBudget);
-                    ushort[] applied;
-                    lock (State) applied = [.. _appliedDiverts];
-                    foreach (var cid in applied) await TrySetDivertAsync(s, cid, false, budget.Token).ConfigureAwait(false);
-                    await UndoOnDisposeAsync(s, budget.Token).ConfigureAwait(false);
-                }).Wait(_options.DisposeUndivertBudget + TimeSpan.FromMilliseconds(500));
+                UndoAsync(s).Wait(_options.DisposeUndivertBudget + TimeSpan.FromMilliseconds(500));
             }
             catch (Exception ex) { Debug.WriteLine($"{Name} dispose undivert: {ex.Message}"); }
         }

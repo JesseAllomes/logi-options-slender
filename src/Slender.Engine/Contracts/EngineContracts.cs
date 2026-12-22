@@ -33,6 +33,9 @@ public interface IInputHook : IDisposable
     /// <summary>Turns the any-button notice on or off. Off by default; the 3CX ringer holds it on only while a call rings.</summary>
     void SetClickWatch(bool on) { }
 
+    /// <summary>While on, the hook is taken out of Windows' input chain, except while the click watch is on (a ringing call must still be silenced by a click). Off by default. Any thread, returns at once.</summary>
+    void SetPassive(bool on) { }
+
     /// <summary>
     /// How far (pixels, the larger axis) the pointer has been from where it is now at any point in the last
     /// <paramref name="windowMs"/> ms, from the user's own mouse moves. 0 when unknown.

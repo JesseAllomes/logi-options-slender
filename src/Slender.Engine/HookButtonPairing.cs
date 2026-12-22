@@ -27,6 +27,9 @@ internal sealed class HookButtonPairing
         return swallow;
     }
 
+    /// <summary>The hook was taken out: releases may be missed from here, so no press before it may swallow a later release.</summary>
+    public void Reset() => _middle = _back = _forward = false;
+
     private bool Get(HookButton b) => b switch
     {
         HookButton.Middle => _middle,
