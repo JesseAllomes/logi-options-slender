@@ -837,9 +837,13 @@ public sealed partial class SlenderEngine : IDisposable
                 if (action is ActionSpec.None) return;
                 if (action is ActionSpec.MouseButton m && string.Equals(m.Button, NativeName(e.Button), StringComparison.OrdinalIgnoreCase))
                     return; // the button's own behaviour: leave it to Windows
-                lock (_gate) _hookActive[id] = action;
+                lock (_gate) // recorded and queued in one step: a stand-down in between would queue the release before the press
+                {
+                    if (_standDown) return;
+                    _hookActive[id] = action;
+                    _queue.Post(() => RunHookAction(id, action, true));
+                }
                 e.Handled = true;
-                _queue.Post(() => RunHookAction(id, action, true));
             }
             else
             {

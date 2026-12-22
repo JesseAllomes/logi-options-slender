@@ -83,4 +83,61 @@ public class StandDownEngineTests
         engine.TakeBack();
         Assert.False(hook.Passive);
     }
+
+    /// <summary>Post runs a one-shot callback first, then lists the work; Drain runs the list in order.</summary>
+    private sealed class HeldQueue : IWorkQueue
+    {
+        private readonly List<Action> _work = [];
+        public Action? Once;
+
+        public void Post(Action work)
+        {
+            Interlocked.Exchange(ref Once, null)?.Invoke();
+            lock (_work) _work.Add(work);
+        }
+
+        public void Drain()
+        {
+            while (true)
+            {
+                Action next;
+                lock (_work)
+                {
+                    if (_work.Count == 0) return;
+                    next = _work[0];
+                    _work.RemoveAt(0);
+                }
+                next();
+            }
+        }
+
+        public void Dispose() { }
+    }
+
+    [Fact]
+    public async Task A_stand_down_during_a_hook_press_never_leaves_it_held()
+    {
+        var cfg = SlenderConfig.Default with
+        {
+            Profiles = [new Profile(null, new Dictionary<ushort, ActionSpec> { [Back] = Keys, [ControlId.ModeShift] = Keys })],
+        };
+        var hook = new FakeHook();
+        var exec = new FakeExecutor();
+        var queue = new HeldQueue();
+        using var engine = new SlenderEngine(new FakeMouse(), hook, new FakeForeground(), new FakeExcel(), exec, cfg, new ListLog(), queue, () => 0, new FakeHoldTimer());
+        engine.Start();
+        queue.Drain();
+        Task? standDown = null;
+        queue.Once = () =>
+        {
+            standDown = Task.Run(engine.StandDown);
+            ((IAsyncResult)standDown).AsyncWaitHandle.WaitOne(300); // it cannot finish while the press is being queued
+        };
+
+        hook.Button(HookButton.Back, true);
+        await standDown!;
+        queue.Drain();
+
+        Assert.Equal([(Keys, true), (Keys, false)], exec.Calls);
+    }
 }

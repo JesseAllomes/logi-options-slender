@@ -10,11 +10,11 @@ namespace Slender.Tray;
 internal static class OptionsPlusProbe
 {
     /// <summary>True or false; null when Windows would not say.</summary>
-    public static bool? IsRunning(string processName = StatusPublisher.OptionsPlusProcess)
+    public static bool? IsRunning(string processName = StatusPublisher.OptionsPlusProcess, Func<string, Process[]>? list = null)
     {
         try
         {
-            Process[] found = Process.GetProcessesByName(processName);
+            Process[] found = (list ?? Process.GetProcessesByName)(processName);
             foreach (Process p in found)
             {
                 p.Dispose();

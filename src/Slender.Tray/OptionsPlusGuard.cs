@@ -122,6 +122,14 @@ public sealed class OptionsPlusGuard : IDisposable
         return GuardChange.TookBack;
     }
 
+    /// <summary>Runs both sides: the mouse side failing must not leave the keyboard side undone.</summary>
+    internal static void Both(Action mouseSide, Action keyboardSide, Action<Exception> onMouseError)
+    {
+        try { mouseSide(); }
+        catch (Exception e) { onMouseError(e); }
+        keyboardSide();
+    }
+
     /// <summary>The tray is closing: later checks do nothing.</summary>
     public void Dispose() => _disposed = true;
 

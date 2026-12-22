@@ -129,12 +129,7 @@ static class Program
 
         // Options+ and Slender must never both own HID++ diverts (docs/switch-over.md): the engines wait for it to go, and let go
         // when it comes back. One failing must not leave the other holding on, so each call is guarded on its own.
-        void Each(Action mouseSide, Action keyboardSide)
-        {
-            try { mouseSide(); }
-            catch (Exception e) { log.Error("Options+ guard: mouse", e); }
-            keyboardSide();
-        }
+        void Each(Action mouseSide, Action keyboardSide) => OptionsPlusGuard.Both(mouseSide, keyboardSide, e => log.Error("Options+ guard: mouse", e));
         var guard = new OptionsPlusGuard(() => OptionsPlusProbe.IsRunning(),
             startEngines: () => Each(engine.Start, keys.Start),
             standDown: () => Each(engine.StandDown, keys.StandDown),

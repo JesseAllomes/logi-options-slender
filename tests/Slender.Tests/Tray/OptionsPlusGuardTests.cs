@@ -212,4 +212,28 @@ public sealed class OptionsPlusGuardTests
         publisher.PublishNow();
         Assert.True(written[^1].OptionsPlusRunning);
     }
+
+    [Fact]
+    public void Probe_answers_unknown_when_windows_will_not_list_processes()
+    {
+        Assert.Null(OptionsPlusProbe.IsRunning(list: _ => throw new InvalidOperationException()));
+        Assert.Null(OptionsPlusProbe.IsRunning(list: _ => throw new System.ComponentModel.Win32Exception()));
+    }
+
+    [Fact]
+    public void A_failing_mouse_side_does_not_stop_the_keyboard_side()
+    {
+        var errors = new List<Exception>();
+        var ran = new List<string>();
+        var failure = new InvalidOperationException();
+        OptionsPlusGuard.Both(() => throw failure, () => ran.Add("keyboard"), errors.Add);
+        Assert.Same(failure, Assert.Single(errors));
+        Assert.Equal(["keyboard"], ran);
+
+        errors.Clear();
+        ran.Clear();
+        OptionsPlusGuard.Both(() => ran.Add("mouse"), () => ran.Add("keyboard"), errors.Add);
+        Assert.Empty(errors);
+        Assert.Equal(["mouse", "keyboard"], ran);
+    }
 }

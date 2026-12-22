@@ -96,4 +96,20 @@ public class HookPairingTests
     [InlineData(true, true, true)]
     public void The_hook_is_wanted_unless_passive_without_a_click_watch(bool passive, bool clickWatch, bool wanted) =>
         Assert.Equal(wanted, LowLevelMouseHook.HookWanted(passive, clickWatch));
+
+    [Fact]
+    public void Putting_the_hook_back_retries_and_gives_up()
+    {
+        int installs = 0;
+        var waits = new List<int>();
+        Assert.Equal((nint)0, LowLevelMouseHook.PutBack(() => { installs++; return 0; }, waits.Add));
+        Assert.Equal(5, installs);
+        Assert.Equal([200, 200, 200, 200], waits);
+
+        installs = 0;
+        waits.Clear();
+        Assert.Equal((nint)7, LowLevelMouseHook.PutBack(() => ++installs == 3 ? 7 : 0, waits.Add));
+        Assert.Equal(3, installs);
+        Assert.Equal([200, 200], waits);
+    }
 }

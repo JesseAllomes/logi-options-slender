@@ -73,6 +73,10 @@ public abstract class LogiDeviceBase : IDisposable
     private readonly HashSet<ushort> _appliedDiverts = [];
     private HashSet<ushort> _desiredRawXy = [];
     private readonly HashSet<ushort> _appliedRawXy = []; // subset of _appliedDiverts whose divert also carries raw XY
+    /// <summary>Under State: controls whose divert on the device may be ours. Added before the write, removed only when an undivert was accepted; this is what an undo covers.</summary>
+    private readonly HashSet<ushort> _mayBeDiverted = [];
+    /// <summary>Under State: controls another program has diverted since our own last write; an undo leaves these alone.</summary>
+    private readonly HashSet<ushort> _takenByOther = [];
     private HashSet<ushort> _held = [];
     private volatile Session? _session;
     private volatile bool _connected;
@@ -170,6 +174,9 @@ public abstract class LogiDeviceBase : IDisposable
 
     /// <summary>Notifications other than 0x1B04 diverted-control events, 0x1D4B and 0x0020. Returns true when the subclass handled it.</summary>
     protected virtual bool HandleOtherNotification(Session s, HidppMessage msg) => false;
+
+    /// <summary>A reply to another program's request on a feature the base does not know (reader thread).</summary>
+    protected virtual void NoteOtherProgramElsewhere(Session s, HidppMessage msg) { }
 
     /// <summary>Called after a session ended (device state is gone), outside the state lock.</summary>
     protected virtual void OnSessionEnded() { }
@@ -306,8 +313,13 @@ public abstract class LogiDeviceBase : IDisposable
             {
                 using var budget = new CancellationTokenSource(_options.DisposeUndivertBudget);
                 ushort[] applied;
-                lock (State) applied = [.. _appliedDiverts];
-                foreach (var cid in applied) await TrySetDivertAsync(s, cid, false, budget.Token).ConfigureAwait(false);
+                lock (State) applied = [.. _mayBeDiverted];
+                foreach (var cid in applied)
+                {
+                    lock (State) if (_takenByOther.Contains(cid)) continue;
+                    if (await TrySetDivertAsync(s, cid, false, budget.Token).ConfigureAwait(false))
+                        lock (State) _mayBeDiverted.Remove(cid);
+                }
                 await UndoOnDisposeAsync(s, budget.Token).ConfigureAwait(false);
             }
             catch (Exception ex) { Debug.WriteLine($"{Name} undivert: {ex.Message}"); }
@@ -501,8 +513,8 @@ public abstract class LogiDeviceBase : IDisposable
             // Another driver (Options+) may have left controls diverted; a diverted control we do not handle is
             // dead, so put everything we do not want back to native.
             foreach (var cid in KnownDivertableControls)
-                if (Array.IndexOf(desired, cid) < 0)
-                    await TrySetDivertAsync(s, cid, false, ct).ConfigureAwait(false);
+                if (Array.IndexOf(desired, cid) < 0 && await TrySetDivertAsync(s, cid, false, ct).ConfigureAwait(false))
+                    lock (State) _mayBeDiverted.Remove(cid);
 
             await ApplyAfterDivertsAsync(s, ct).ConfigureAwait(false);
         }
@@ -534,21 +546,14 @@ public abstract class LogiDeviceBase : IDisposable
     private async Task ApplyDivertAsync(Session s, ushort cid, bool rawXy, CancellationToken ct)
     {
         rawXy &= HidppAllowlist.RawXyControls.Contains(cid);
-        try
+        lock (State) { _mayBeDiverted.Add(cid); _takenByOther.Remove(cid); }
+        if (rawXy && await TrySetDivertAsync(s, cid, true, ct, rawXy: true).ConfigureAwait(false))
         {
-            if (rawXy && await TrySetDivertAsync(s, cid, true, ct, rawXy: true).ConfigureAwait(false))
-            {
-                lock (State) { _appliedDiverts.Add(cid); _appliedRawXy.Add(cid); }
-            }
-            else if (await TrySetDivertAsync(s, cid, true, ct).ConfigureAwait(false))
-            {
-                lock (State) { _appliedDiverts.Add(cid); _appliedRawXy.Remove(cid); }
-            }
+            lock (State) { _appliedDiverts.Add(cid); _appliedRawXy.Add(cid); }
         }
-        catch (OperationCanceledException)
+        else if (await TrySetDivertAsync(s, cid, true, ct).ConfigureAwait(false))
         {
-            lock (State) _appliedDiverts.Add(cid); // the write may have reached the device: the undo must cover it
-            throw;
+            lock (State) { _appliedDiverts.Add(cid); _appliedRawXy.Remove(cid); }
         }
     }
 
@@ -581,7 +586,7 @@ public abstract class LogiDeviceBase : IDisposable
             {
                 if (_standDown) return;
                 if (await TrySetDivertAsync(s, cid, false, ct).ConfigureAwait(false))
-                    lock (State) { _appliedDiverts.Remove(cid); _appliedRawXy.Remove(cid); }
+                    lock (State) { _appliedDiverts.Remove(cid); _appliedRawXy.Remove(cid); _mayBeDiverted.Remove(cid); }
             }
             foreach (var cid in toDivert)
                 if (!_standDown) await ApplyDivertAsync(s, cid, rawWanted.Contains(cid), ct).ConfigureAwait(false);
@@ -670,6 +675,11 @@ public abstract class LogiDeviceBase : IDisposable
     {
         var s = _session;
         if (s == null || msg.SwId == s.Channel.SwId) return; // our own late response, not an event
+        if (msg.SwId != 0)
+        {
+            NoteOtherProgram(s, msg); // a reply to another program's request, never an event
+            return;
+        }
         if (_standDown) return; // nothing may be sent in answer; ending the session releases what is held
 
         if (s.Device.TryGetCachedIndex(FeatureId.ReprogControlsV4, out var reprog) && msg.FeatureIndex == reprog && msg.Function == 0)
@@ -683,6 +693,31 @@ public abstract class LogiDeviceBase : IDisposable
         else if (HandleBatteryEvent(s, msg)) { }
         else if (!HandleOtherNotification(s, msg))
             LogUnhandled(s, msg);
+    }
+
+    /// <summary>
+    /// Undo only what is still ours: a setter reply of another program that comes after our own last write means that program
+    /// has the control, so an undo leaves it (0x1B04 fn3 repeats the request in its reply: cid hi, cid lo, flags). Reader thread.
+    /// </summary>
+    private void NoteOtherProgram(Session s, HidppMessage msg)
+    {
+        if (!s.Device.TryGetCachedIndex(FeatureId.ReprogControlsV4, out var reprog) || reprog == 0 || msg.FeatureIndex != reprog)
+        {
+            NoteOtherProgramElsewhere(s, msg);
+            return;
+        }
+        if (msg.Function != 3) return;
+        ushort cid = (ushort)((msg.Params[0] << 8) | msg.Params[1]);
+        byte flags = msg.Params[2];
+        bool changed;
+        lock (State)
+        {
+            // It must have set every bit we set (valid bits 0x02 divert, 0x20 raw XY), or part of ours would be left behind.
+            byte need = _desiredRawXy.Contains(cid) ? UndivertRawXyFlags : UndivertFlags;
+            if ((flags & need) != need) return;
+            changed = (flags & 0x01) != 0 ? _takenByOther.Add(cid) : _takenByOther.Remove(cid);
+        }
+        if (changed) Log($"another program set control 0x{cid:X4} (flags 0x{flags:X2})");
     }
 
     /// <summary>

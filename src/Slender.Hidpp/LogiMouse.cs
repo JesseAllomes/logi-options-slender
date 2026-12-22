@@ -35,6 +35,7 @@ public sealed class LogiMouse : LogiDeviceBase, ILogiMouse
 
     private bool _thumbDesired;
     private bool _thumbApplied;
+    private int _thumbOther = -1; // what another program last set the wheel to since our own last write: -1 nothing, 0 native, 1 diverted
     private bool? _thumbInvertDesired;
     private SmartShiftSetting? _smartShiftDesired;
     private bool? _smoothDesired;
@@ -74,7 +75,7 @@ public sealed class LogiMouse : LogiDeviceBase, ILogiMouse
 
     protected override void ResetAppliedState()
     {
-        _thumbApplied = false;
+        // _thumbApplied stays until a native write: the device may still hold the divert.
         _hapticNow = -1;
     }
 
@@ -95,9 +96,10 @@ public sealed class LogiMouse : LogiDeviceBase, ILogiMouse
             torque = _torqueDesired; force = _forceDesired; haptic = _hapticDesired;
         }
         if (thumb) lock (State) _thumbApplied = true; // before the write: one cancelled on the wire must still be undone
-        if (!await TrySetThumbAsync(s, thumb, invert, ct).ConfigureAwait(false)) lock (State) _thumbApplied = false;
+        if (!await WriteThumbAsync(s, thumb, invert, ct).ConfigureAwait(false)) lock (State) _thumbApplied = false;
         else
         {
+            if (!thumb) lock (State) _thumbApplied = false;
             await ReadThumbCapsAsync(s, ct).ConfigureAwait(false); // only when the wheel answered: no extra wait on a device without 0x2150
         }
         if (smartShift is { } ss) await TrySetSmartShiftAsync(s, ss, ct).ConfigureAwait(false);
@@ -508,6 +510,16 @@ public sealed class LogiMouse : LogiDeviceBase, ILogiMouse
         catch (HidppException) { return false; }
     }
 
+    /// <summary>Our own wheel write: it forgets what another program set before it.</summary>
+    private async Task<bool> WriteThumbAsync(Session s, bool diverted, bool? invert, CancellationToken ct)
+    {
+        lock (State) _thumbOther = -1;
+        bool accepted = await TrySetThumbAsync(s, diverted, invert, ct).ConfigureAwait(false);
+        // A native set seen while our divert was on the wire: both were in flight, and undoing then is harmless.
+        if (accepted && diverted) lock (State) if (_thumbOther == 0) _thumbOther = -1;
+        return accepted;
+    }
+
     public Task SetDivertedControlsAsync(IReadOnlyCollection<ushort> controlIds, CancellationToken ct) =>
         SetDivertedCoreAsync(controlIds, ct);
 
@@ -524,7 +536,7 @@ public sealed class LogiMouse : LogiDeviceBase, ILogiMouse
             lock (State) { _thumbInvertDesired = invert; diverted = _thumbDesired; }
             var s = CurrentSession;
             if (s == null || !IsConnected) return;
-            await TrySetThumbAsync(s, diverted, invert, ct).ConfigureAwait(false);
+            await WriteThumbAsync(s, diverted, invert, ct).ConfigureAwait(false);
         }
         finally { Gate.Release(); }
     }
@@ -550,7 +562,7 @@ public sealed class LogiMouse : LogiDeviceBase, ILogiMouse
                 lock (State) _thumbDesired = diverted;
                 return false;
             }
-            if (!await TrySetThumbAsync(s, diverted, invert, ct).ConfigureAwait(false)) return false;
+            if (!await WriteThumbAsync(s, diverted, invert, ct).ConfigureAwait(false)) return false;
             lock (State) { _thumbDesired = diverted; _thumbApplied = diverted; }
             return true;
         }
@@ -633,7 +645,14 @@ public sealed class LogiMouse : LogiDeviceBase, ILogiMouse
     {
         bool thumb;
         bool? invert;
-        lock (State) { thumb = _thumbApplied; invert = _thumbInvertDesired; }
-        if (thumb) await TrySetThumbAsync(s, false, invert, ct).ConfigureAwait(false);
+        int other;
+        lock (State) { thumb = _thumbApplied; invert = _thumbInvertDesired; other = _thumbOther; }
+        if (thumb && other == -1) await TrySetThumbAsync(s, false, invert, ct).ConfigureAwait(false);
+    }
+
+    protected override void NoteOtherProgramElsewhere(Session s, HidppMessage msg)
+    {
+        if (msg.Function == 2 && s.Device.TryGetCachedIndex(FeatureId.ThumbWheel, out var thumb) && thumb != 0 && msg.FeatureIndex == thumb)
+            lock (State) _thumbOther = msg.Params[0] & 1;
     }
 }

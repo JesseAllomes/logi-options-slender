@@ -78,13 +78,20 @@ public sealed class LowLevelMouseHook : IInputHook
             _ringPairing.Reset();
             return;
         }
+        _hook = PutBack(() => NativeMethods.SetWindowsHookEx(NativeMethods.WH_MOUSE_LL, _proc, NativeMethods.GetModuleHandle(null), 0), Thread.Sleep);
+        if (_hook == 0) _log.Error("the mouse hook could not be put back");
+    }
+
+    /// <summary>Up to 5 tries, 200 ms apart: 0 when Windows refused them all.</summary>
+    internal static nint PutBack(Func<nint> install, Action<int> wait)
+    {
         for (int tries = 0; tries < 5; tries++)
         {
-            if (tries > 0) Thread.Sleep(200); // no hook is installed then
-            _hook = NativeMethods.SetWindowsHookEx(NativeMethods.WH_MOUSE_LL, _proc, NativeMethods.GetModuleHandle(null), 0);
-            if (_hook != 0) return;
+            if (tries > 0) wait(200); // no hook is installed then
+            nint hook = install();
+            if (hook != 0) return hook;
         }
-        _log.Error("the mouse hook could not be put back");
+        return 0;
     }
 
     /// <summary>

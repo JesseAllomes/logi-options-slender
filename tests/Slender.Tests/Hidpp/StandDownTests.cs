@@ -184,4 +184,136 @@ public class StandDownTests
         mouse.StandDown();
         mouse.TakeBack();
     }
+
+    [Fact]
+    public async Task A_stand_down_in_the_middle_of_a_re_apply_undoes_every_divert()
+    {
+        var dev = Device();
+        var t = dev.NewTransport();
+        var f = new FakeFactory();
+        f.Enqueue(t);
+        using var mouse = new LogiMouse(f, NoEchoGuard());
+        await mouse.StartAsync(CancellationToken.None);
+        await Wait.UntilAsync(() => mouse.IsConnected);
+        await mouse.SetDivertedControlsAsync([ControlId.Gesture, ControlId.ModeShift], CancellationToken.None);
+        await mouse.SetThumbWheelDivertedAsync(true, CancellationToken.None);
+        dev.Handlers[(FakeDevice.Reprog, 3)] = p =>
+        {
+            if ((p[2] & 0x01) == 0) return p;
+            mouse.StandDown(); // the first re-divert is on the wire and unanswered
+            return null;
+        };
+        int before = t.Writes.Count;
+
+        t.Inject(FakeDevice.Frame(0xFF, 14, 0, 0, 1)); // config change
+        await Wait.UntilAsync(() => t.Disposed);
+
+        var after = t.Writes.Skip(before).ToList();
+        foreach (var cid in new[] { ControlId.Gesture, ControlId.ModeShift })
+            Assert.Contains(after, w => w[2] == FakeDevice.Reprog && w[3] >> 4 == 3 && w[4] == (byte)(cid >> 8) && w[5] == (byte)cid && (w[6] & 0x01) == 0);
+        Assert.Contains(after, w => w[2] == FakeDevice.Thumb && w[3] >> 4 == 2 && w[4] == 0);
+    }
+
+    [Fact]
+    public async Task Replies_to_another_program_are_never_events()
+    {
+        var (mouse, first, _, _) = await ConnectedAsync();
+        using var _ = mouse;
+        var battery = new List<int>();
+        int wheel = 0;
+        mouse.BatteryChanged += (_, e) => { lock (battery) battery.Add(e.Percent); };
+        mouse.ThumbWheelMoved += (_, _) => Interlocked.Increment(ref wheel);
+        int before = first.Writes.Count;
+
+        first.Inject(FakeDevice.Frame(0xFF, 14, 2, 0x0E, 1));                             // config change, fn2
+        first.Inject(FakeDevice.Frame(0xFF, 14, 0, 0x0E, 1));                             // config change, fn0
+        first.Inject(FakeDevice.Frame(0xFF, FakeDevice.Thumb, 0, 0x0E, 0, 20, 0, 120, 0, 3)); // wheel getInfo
+        first.Inject(FakeDevice.Frame(0xFF, FakeDevice.Battery, 0, 0x0E, 15, 3, 0));      // battery capabilities
+        first.Inject(FakeDevice.Frame(0xFF, FakeDevice.Battery, 0, 0, 60, 0, 0));         // marker: a real event
+        await Wait.UntilAsync(() => { lock (battery) return battery.Contains(60); });
+        await Task.Delay(150);
+
+        lock (battery) Assert.Equal(60, Assert.Single(battery));
+        Assert.Equal(0, Volatile.Read(ref wheel));
+        Assert.DoesNotContain(first.Writes.Skip(before), w => w[2] != 0); // index 0 = the heartbeat ping
+    }
+
+    /// <summary>Returns once the reader has handled everything injected so far.</summary>
+    private static async Task HandledAsync(LogiMouse mouse, FakeTransport t)
+    {
+        int seen = 0;
+        EventHandler<BatteryStatus> marker = (_, _) => Interlocked.Increment(ref seen);
+        mouse.BatteryChanged += marker;
+        t.Inject(FakeDevice.Frame(0xFF, FakeDevice.Battery, 0, 0, 60, 0, 0));
+        await Wait.UntilAsync(() => Volatile.Read(ref seen) >= 1);
+        mouse.BatteryChanged -= marker;
+    }
+
+    /// <summary>Stands down and returns what was written from then on.</summary>
+    private static async Task<List<byte[]>> LetGoAsync(LogiMouse mouse, FakeTransport t)
+    {
+        int before = t.Writes.Count;
+        mouse.StandDown();
+        await Wait.UntilAsync(() => t.Disposed);
+        return [.. t.Writes.Skip(before)];
+    }
+
+    private static int GestureUndiverts(List<byte[]> writes) => writes.Count(w => w[2] == FakeDevice.Reprog && w[3] >> 4 == 3
+        && w[4] == (byte)(ControlId.Gesture >> 8) && w[5] == unchecked((byte)ControlId.Gesture) && (w[6] & 0x01) == 0);
+
+    private static bool IsThumbWrite(byte[] w) => w[2] == FakeDevice.Thumb && w[3] >> 4 == 2;
+
+    private static void InjectTakenByOther(FakeTransport t)
+    {
+        t.Inject(FakeDevice.Frame(0xFF, FakeDevice.Reprog, 3, 0x0E, 0x00, 0xC3, 0x03, 0, 0));
+        t.Inject(FakeDevice.Frame(0xFF, FakeDevice.Thumb, 2, 0x0E, 1, 0, 0));
+    }
+
+    [Fact]
+    public async Task A_let_go_leaves_what_another_program_has_set()
+    {
+        var (mouse, first, _, _) = await ConnectedAsync();
+        using var _ = mouse;
+        InjectTakenByOther(first);
+        await HandledAsync(mouse, first);
+
+        var writes = await LetGoAsync(mouse, first);
+
+        Assert.Equal(0, GestureUndiverts(writes));
+        Assert.DoesNotContain(writes, IsThumbWrite);
+    }
+
+    [Theory]
+    [InlineData(0x02, false)]
+    [InlineData(0x03, true)]
+    public async Task A_let_go_undoes_what_another_program_only_set_native_or_half(int flags, bool rawXy)
+    {
+        var (mouse, first, _, _) = await ConnectedAsync();
+        using var _ = mouse;
+        if (rawXy) await mouse.SetDivertedControlsAsync([ControlId.Gesture], [ControlId.Gesture], CancellationToken.None);
+        first.Inject(FakeDevice.Frame(0xFF, FakeDevice.Reprog, 3, 0x0E, 0x00, 0xC3, (byte)flags, 0, 0));
+        await HandledAsync(mouse, first);
+
+        var writes = await LetGoAsync(mouse, first);
+
+        Assert.Equal(1, GestureUndiverts(writes));
+    }
+
+    [Fact]
+    public async Task A_control_we_took_again_is_ours_to_undo()
+    {
+        var (mouse, first, _, _) = await ConnectedAsync();
+        using var _ = mouse;
+        InjectTakenByOther(first);
+        await HandledAsync(mouse, first);
+        int gestureOn = Diverts(first, ControlId.Gesture, on: true);
+        int thumbOn = ThumbDiverts(first, 1);
+        first.Inject(FakeDevice.Frame(0xFF, 14, 0, 0, 1)); // a real config change: we take both again
+        await Wait.UntilAsync(() => Diverts(first, ControlId.Gesture, on: true) > gestureOn && ThumbDiverts(first, 1) > thumbOn);
+
+        var writes = await LetGoAsync(mouse, first);
+
+        Assert.Equal(1, GestureUndiverts(writes));
+        Assert.Contains(writes, w => IsThumbWrite(w) && w[4] == 0);
+    }
 }
