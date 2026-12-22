@@ -12,7 +12,7 @@ internal static unsafe class FileIcons
         nint icon = 0;
         try
         {
-            icon = Extract(path, px);
+            icon = Extract(Slender.Engine.StoreAppPath.Current(path), px); // a Store app's folder moves with every update
             if (icon == 0) return null;
             return Rasterise(icon, px);
         }
