@@ -97,6 +97,17 @@ This is a live check of a real firmware tool: it changes what is inside the mous
 - If Logi Options+ will not go away, remove it in Windows Settings, Apps.
 - If a screen or Logitech's installer is stuck and no device is in the middle of an update, restart the PC and open Settings, General again: it carries on from where it was. "Stop following this update", where it is offered, only drops Slender's note; it starts, ends and removes nothing.
 
+## If 1.1.62 has to go: the way back to 1.1.61
+
+Use this when Slender does not start, its Settings window does not open, or the mouse or keyboard misbehaves after the update. A Slender that does not start cannot update itself, so this is done by hand.
+
+1. Don't start this in the middle of a firmware update. If Settings opens and shows "Firmware update not finished", finish it or press **Undo** first.
+2. Open https://github.com/JesseAllomes/logi-options-slender/releases/tag/v1.1.61 and download `SlenderApp-win-Setup.exe`. The lead also keeps a copy in the repo's `artifacts/way-back-1.1.61` folder.
+3. Quit Slender from the tray menu if it is there, then run that setup and accept the older version if it asks. No admin rights are needed. Your settings stay: 1.1.61 reads the same files and ignores the two new ones (`firmware-history.txt` and `firmware-update.json`).
+4. 1.1.61 finds 1.1.62 again and would install it the next time it exits. So the lead's next step is a 1.1.63 made from the tag `v1.1.61`, which then reaches every copy by itself.
+
+If Logi Options+ was left installed, 1.1.61 lets go of the mouse and keyboard while it runs, as before. Its own **Squash Options+** button in Settings, General, switches it off.
+
 ## Not in this sitting
 
 - **m7 (Options+ gone for good):** needs a week with it off, not a step. The lead checks that its service is still disabled and that Excel has had no new faults.
