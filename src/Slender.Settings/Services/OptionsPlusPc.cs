@@ -57,7 +57,7 @@ internal sealed class OptionsPlusPc : IOptionsPlusPc
             {
                 string name = p.ProcessName;
                 found |= name.StartsWith("logioptionsplus_", StringComparison.OrdinalIgnoreCase)
-                    && FirmwareCommands.IsInstaller(name, ImagePath(p.Id), folder);
+                    && FirmwareCommands.IsInstaller(name, ImagePath(p.Id), folder, CommandLine(p.Id));
             }
         }
 
@@ -81,6 +81,26 @@ internal sealed class OptionsPlusPc : IOptionsPlusPc
         }
     }
 
+    /// <summary>What a process was started with; null when Windows will not say.</summary>
+    internal static string? CommandLine(int processId)
+    {
+        const int commandLineInformation = 60, size = 65536 + 16; // a UNICODE_STRING, then its text: never longer than this
+        nint handle = OpenProcess(QueryLimitedInformation, false, processId);
+        if (handle == 0) return null;
+        nint buffer = Marshal.AllocHGlobal(size);
+        try
+        {
+            if (NtQueryInformationProcess(handle, commandLineInformation, buffer, size, out _) < 0) return null;
+            nint text = Marshal.ReadIntPtr(buffer, 8);
+            return text == 0 ? null : Marshal.PtrToStringUni(text, (ushort)Marshal.ReadInt16(buffer) / 2);
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(buffer);
+            CloseHandle(handle);
+        }
+    }
+
     private static bool Safe(Func<bool> read, bool otherwise)
     {
         try
@@ -99,6 +119,9 @@ internal sealed class OptionsPlusPc : IOptionsPlusPc
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
     private static extern bool QueryFullProcessImageNameW(nint process, uint flags, [Out] char[] path, ref int length);
+
+    [DllImport("ntdll.dll")]
+    private static extern int NtQueryInformationProcess(nint process, int kind, nint buffer, int size, out int length);
 
     [DllImport("kernel32.dll")]
     private static extern bool CloseHandle(nint handle);

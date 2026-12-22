@@ -90,9 +90,9 @@ public static class FirmwareRows
     public static bool MayQuit(bool confirmed, bool recordExists) => confirmed && !recordExists;
 
     /// <summary>Whether Quit Options+ may end this process: never Logitech's installer or uninstaller.</summary>
-    public static bool QuitMayEnd(string processName, string? imagePath, string installFolder) =>
+    public static bool QuitMayEnd(string processName, string? imagePath, string installFolder, string? commandLine = null) =>
         processName.StartsWith("logioptionsplus", StringComparison.OrdinalIgnoreCase)
-        && !FirmwareCommands.IsInstaller(processName, imagePath, installFolder);
+        && !FirmwareCommands.IsInstaller(processName, imagePath, installFolder, commandLine);
 
     /// <summary>Whether the PC is read again every few seconds.</summary>
     public static bool Poll(bool onScreen, bool underWay, bool acting, bool installerRunning) =>

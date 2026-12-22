@@ -77,12 +77,13 @@ public static class FirmwareCommands
     public static string MsiRemoveArguments(string productCode) => "/x " + productCode;
 
     /// <summary>
-    /// Logitech's installer or uninstaller at work: the installer by name, or the updater program running from outside the
-    /// Options+ folder (its temporary copy). The service's own updater runs from inside it all the time, often unreadable.
+    /// Logitech's installer or uninstaller at work: the installer by name, or the updater program with its uninstall switch or
+    /// running from outside the Options+ folder (its temporary copy). The service's own updater runs from inside it all the time,
+    /// often unreadable.
     /// </summary>
-    public static bool IsInstaller(string processName, string? imagePath, string installFolder) =>
+    public static bool IsInstaller(string processName, string? imagePath, string installFolder, string? commandLine = null) =>
         processName.StartsWith("logioptionsplus_installer", StringComparison.OrdinalIgnoreCase)
         || (processName.Equals("logioptionsplus_updater", StringComparison.OrdinalIgnoreCase)
-            && imagePath is not null
-            && !imagePath.StartsWith(installFolder.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase));
+            && (commandLine?.Split(' ').Contains("--uninstall", StringComparer.OrdinalIgnoreCase) == true
+                || (imagePath is not null && !imagePath.StartsWith(installFolder.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase))));
 }

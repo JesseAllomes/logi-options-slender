@@ -184,7 +184,7 @@ public sealed class StatusMonitor : IDisposable
             {
                 string name = p.ProcessName;
                 if (name.StartsWith("logioptionsplus", StringComparison.OrdinalIgnoreCase)
-                    && FirmwareRows.QuitMayEnd(name, OptionsPlusPc.ImagePath(p.Id), folder))
+                    && FirmwareRows.QuitMayEnd(name, OptionsPlusPc.ImagePath(p.Id), folder, OptionsPlusPc.CommandLine(p.Id)))
                 {
                     p.Kill();
                 }

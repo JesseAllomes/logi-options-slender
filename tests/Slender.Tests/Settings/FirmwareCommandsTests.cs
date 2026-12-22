@@ -103,4 +103,19 @@ public class FirmwareCommandsTests
     [InlineData("logioptionsplus_agent", @"C:\Temp\a.exe", false)]
     public void What_counts_as_the_installer(string name, string? path, bool installer) =>
         Assert.Equal(installer, FirmwareCommands.IsInstaller(name, path, @"C:\Program Files\LogiOptionsPlus"));
+
+    [Theory]
+    [InlineData("--uninstall --full --shadow", true)]
+    [InlineData("--UNINSTALL", true)]
+    [InlineData("--run-as-service", false)]
+    [InlineData("--uninstaller-check", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    public void The_uninstaller_in_the_Options_folder_is_known_by_its_switch(string? arguments, bool uninstaller)
+    {
+        const string folder = @"C:\Program Files\LogiOptionsPlus", exe = folder + @"\logioptionsplus_updater.exe";
+        string? line = arguments is null ? null : $"\"{exe}\" {arguments}";
+        Assert.Equal(uninstaller, FirmwareCommands.IsInstaller("logioptionsplus_updater", exe, folder, line));
+        Assert.Equal(!uninstaller, FirmwareRows.QuitMayEnd("logioptionsplus_updater", exe, folder, line));
+    }
 }
