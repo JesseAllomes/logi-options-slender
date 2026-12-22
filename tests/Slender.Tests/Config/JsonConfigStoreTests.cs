@@ -252,4 +252,18 @@ public sealed class JsonConfigStoreTests : IDisposable
         Assert.True(loaded.LaunchAtLogin);
         Assert.Empty(Directory.GetFiles(_dir, "config.json.bad-*"));
     }
+
+    [Fact]
+    public void A_briefly_held_file_loses_neither_the_save_nor_the_load()
+    {
+        FileStream? held = null;
+        int waits = 0;
+        var store = new JsonConfigStore(_dir) { Wait = _ => { waits++; held?.Dispose(); } }; // let go during the first pause
+        store.Save(SlenderConfig.Default);
+        var changed = SlenderConfig.Default with { LaunchAtLogin = !SlenderConfig.Default.LaunchAtLogin };
+        using (held = new FileStream(store.FilePath, FileMode.Open, FileAccess.Read, FileShare.Read)) store.Save(changed);
+        using (held = new FileStream(store.FilePath, FileMode.Open, FileAccess.Read, FileShare.None))
+            Assert.Equal(changed.LaunchAtLogin, store.Load().LaunchAtLogin);
+        Assert.True(waits >= 2);
+    }
 }

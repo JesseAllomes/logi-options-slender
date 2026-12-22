@@ -20,8 +20,8 @@ public sealed record StatusSnapshot(
     bool UpdateReady = false,
     MouseValues? MouseValues = null,
     int? KeyboardChannel = null,
-    string? MouseFirmware = null,
-    string? KeyboardFirmware = null,
+    FirmwareInfo? MouseFirmware = null,
+    FirmwareInfo? KeyboardFirmware = null,
     string? WheelMode = null,
     IReadOnlyList<HostState>? MouseHosts = null,
     IReadOnlyList<HostState>? KeyboardHosts = null,
@@ -62,7 +62,10 @@ public sealed class StatusPublisher : IDisposable
             Dpi = s.MouseConnected ? s.MouseDpi : null,
             BatteryEstimate = s.MouseConnected ? s.MouseBatteryEstimate : null,
             ChargeState = s.MouseConnected ? s.MouseChargeState : null,
-            Firmware = s.MouseFirmware,
+            Firmware = s.MouseFirmware?.Version,
+            FirmwareReadAt = s.MouseFirmware?.ReadAt,
+            FirmwareSince = s.MouseFirmware?.Since,
+            FirmwarePrevious = s.MouseFirmware?.Previous,
             WheelMode = s.MouseConnected ? s.WheelMode : null,
             Hosts = s.MouseConnected ? s.MouseHosts : null,
         };
@@ -208,7 +211,7 @@ public sealed class StatusPublisher : IDisposable
         DeviceState[] all =
             [
                 MouseDeviceState(s) with { Presence = PresenceText(s.Devices, DeviceCatalog.MxMaster4) },
-                new DeviceState("ergo-k860", "ERGO K860", s.KeyboardConnected, s.KeyboardConnected ? s.KeyboardBattery : null, s.KeyboardConnected && s.KeyboardCharging) { BatteryEstimate = s.KeyboardConnected ? s.KeyboardBatteryEstimate : null, ChargeState = s.KeyboardConnected ? s.KeyboardChargeState : null, Channel = s.KeyboardConnected ? s.KeyboardChannel : null, Firmware = s.KeyboardFirmware, Hosts = s.KeyboardConnected ? s.KeyboardHosts : null, Presence = PresenceText(s.Devices, DeviceCatalog.ErgoK860) },
+                new DeviceState("ergo-k860", "ERGO K860", s.KeyboardConnected, s.KeyboardConnected ? s.KeyboardBattery : null, s.KeyboardConnected && s.KeyboardCharging) { BatteryEstimate = s.KeyboardConnected ? s.KeyboardBatteryEstimate : null, ChargeState = s.KeyboardConnected ? s.KeyboardChargeState : null, Channel = s.KeyboardConnected ? s.KeyboardChannel : null, Firmware = s.KeyboardFirmware?.Version, FirmwareReadAt = s.KeyboardFirmware?.ReadAt, FirmwareSince = s.KeyboardFirmware?.Since, FirmwarePrevious = s.KeyboardFirmware?.Previous, Hosts = s.KeyboardConnected ? s.KeyboardHosts : null, Presence = PresenceText(s.Devices, DeviceCatalog.ErgoK860) },
             ];
         // With a registry list, a never-installed (Hidden) device is not in status.json at all; without one, both always are.
         IReadOnlyList<DeviceState> devices = s.Devices is null ? all : all.Where(d => !IsHidden(s.Devices, d.Id)).ToArray();
@@ -237,7 +240,9 @@ public sealed class StatusPublisher : IDisposable
             s.AvailableVersion,
             s.UpdateReady,
             s.LastRingSignal,
-            s.LastRingSource);
+            s.LastRingSource,
+            // Let go for real: the sessions close a moment after the guard pauses, and each close publishes again.
+            PausedForOptionsPlus: s.PausedForOptionsPlus && !s.MouseConnected && !s.KeyboardConnected);
     }
 
     internal static bool IsHidden(IReadOnlyList<DeviceEntry> devices, string id) =>

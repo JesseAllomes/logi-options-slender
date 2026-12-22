@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using Slender.Engine;
 using Slender.Engine.Battery;
 using Slender.Engine.Config;
+using Slender.Engine.Firmware;
 using Slender.Hidpp;
 using Slender.Tray.Native;
 
@@ -60,7 +61,8 @@ public sealed class TrayApplication : IDisposable
     private DateTimeOffset? _lastRing;                // the last 3CX ring-start (docs/3cx-ringer.md), kept in status.json for Settings
     private string? _lastRingSource;
     private MouseValues? _mouseValues;
-    private string? _mouseFirmware, _keyboardFirmware; // kept across disconnects: firmware does not change while away
+    private readonly FirmwareTracker _mouseFirmware, _keyboardFirmware; // the version is kept across disconnects
+    private readonly FirmwareUpdateStore? _firmwareUpdate; // read only: Settings writes it
     private bool _keyboardConnected;
     private BatteryStatus? _keyboardBattery;
     private readonly BatteryAlertState _batteryAlerts = new();
@@ -68,7 +70,7 @@ public sealed class TrayApplication : IDisposable
     private BatteryEstimate? _mouseEstimate, _keyboardEstimate;
     private string _tip = "Slender";
     private bool _paused;
-    private PauseNotice _pauseNotice;
+    private StartNotices _notices;
     private bool _disposed;
     private string _statusText = string.Empty;
     private string _keyboardText = string.Empty;
@@ -88,12 +90,19 @@ public sealed class TrayApplication : IDisposable
         _watchdog = watchdog;
         _log = log ?? NullLog.Instance;
         _batteryHistory = new BatteryHistory(statusPath is null ? null : Path.Combine(Path.GetDirectoryName(statusPath) ?? string.Empty, "battery-history.json"), log: _log);
+        string? stateDirectory = statusPath is null ? null : Path.GetDirectoryName(statusPath);
+        var firmwareHistory = stateDirectory is null ? null : new FirmwareHistoryStore(stateDirectory, _log);
+        _firmwareUpdate = stateDirectory is null ? null : new FirmwareUpdateStore(stateDirectory, _log);
+        _mouseFirmware = new FirmwareTracker("mx-master-4", ct => _mouse?.GetFirmwareVersionAsync(ct) ?? Task.FromResult<string?>(null),
+            firmwareHistory, Post, () => _status!.Changed(), _log);
+        _keyboardFirmware = new FirmwareTracker("ergo-k860", ct => _keyboard?.GetFirmwareVersionAsync(ct) ?? Task.FromResult<string?>(null),
+            firmwareHistory, Post, () => _status!.Changed(), _log);
         _status = new StatusPublisher(
             () => new StatusSnapshot(
                 _connected, _battery?.Percent, _battery?.Charging ?? false, _foreground?.ProcessName,
                 _keyboardConnected, _keyboardBattery?.Percent, _keyboardBattery?.Charging ?? false, _paused, _dpi,
                 _updates?.CurrentVersion, _updates?.AvailableVersion, _updates?.UpdateReady ?? false, _mouseValues, _keyboard?.CurrentChannel,
-                _mouseFirmware, _keyboardFirmware, WheelModeText(_mouse?.WheelMode ?? WheelMode.Unknown),
+                _mouseFirmware.Info, _keyboardFirmware.Info, WheelModeText(_mouse?.WheelMode ?? WheelMode.Unknown),
                 ToHostStates(_mouse?.Hosts), ToHostStates(_keyboard?.Hosts),
                 _mouseEstimate?.Text, _keyboardEstimate?.Text, _dpiCaps, DeviceList?.Invoke(), _lastRing, _lastRingSource, HeadsetInfo?.Invoke(),
                 StatusPublisher.ChargeText(_battery), StatusPublisher.ChargeText(_keyboardBattery), Buds: BudsInfo?.Invoke()),
@@ -159,6 +168,8 @@ public sealed class TrayApplication : IDisposable
         }
 
         CreateWindow();
+        _mouseFirmware.LoadHistory(); // after the window exists: the answer is posted to it
+        _keyboardFirmware.LoadHistory();
         _icon = LoadTrayIcon(_log);
         _iconSize = Win32.GetSystemMetrics(Win32.SM_CXSMICON);
         UpdateStatus();
@@ -207,6 +218,7 @@ public sealed class TrayApplication : IDisposable
         _status.PublishNow();
         AddIcon();
         ShowDueNotice();
+        CheckForUnfinishedFirmwareUpdate();
         if (_guard is not null)
         {
             StartTimer(TimerGuard, GuardIntervalMs); // for the life of the tray: Options+ can start at any time
@@ -591,10 +603,12 @@ public sealed class TrayApplication : IDisposable
         {
             case TimerBattery:
                 _ = RefreshBatteryAsync();
+                _mouseFirmware.Retry(_lifetime.Token);
                 break;
             case TimerKeyboard:
                 _ = RefreshKeyboardBatteryAsync();
                 _ = RefreshKeyboardHostsAsync();
+                _keyboardFirmware.Retry(_lifetime.Token);
                 break;
             case TimerGuard:
                 EvaluateGuard();
@@ -954,11 +968,12 @@ public sealed class TrayApplication : IDisposable
             _ = RefreshBatteryAsync();
             _ = RefreshDpiAsync();
             _ = RefreshMouseValuesAsync();
-            _ = RefreshFirmwareAsync(keyboard: false);
+            _mouseFirmware.Connected(_lifetime.Token);
         }
         else
         {
             StopTimer(TimerBattery);
+            _mouseFirmware.Disconnected();
             _battery = null;
             _dpi = null;
             _dpiCaps = null;
@@ -1018,11 +1033,12 @@ public sealed class TrayApplication : IDisposable
         {
             StartTimer(TimerKeyboard, KeyboardBatteryIntervalMs);
             _ = RefreshKeyboardBatteryAsync();
-            _ = RefreshFirmwareAsync(keyboard: true);
+            _keyboardFirmware.Connected(_lifetime.Token);
         }
         else
         {
             StopTimer(TimerKeyboard);
+            _keyboardFirmware.Disconnected();
             _keyboardBattery = null;
         }
 
@@ -1090,7 +1106,7 @@ public sealed class TrayApplication : IDisposable
         if (_guard.Paused != _paused)
         {
             _paused = _guard.Paused;
-            _pauseNotice.PausedChanged(_paused);
+            _notices.PausedChanged(_paused, atStart: change == GuardChange.HeldAtStart);
             UpdateStatus();
             _status.Changed();
             ShowDueNotice();
@@ -1099,10 +1115,32 @@ public sealed class TrayApplication : IDisposable
 
     private void ShowDueNotice()
     {
-        if (_pauseNotice.Take(_iconAdded))
+        if (_notices.Take(_iconAdded, () => _firmwareUpdate is { } update && File.Exists(update.Path)) is { } notice)
         {
-            ShowBalloon(TrayText.OptionsPlusBalloonTitle, TrayText.OptionsPlusBalloon); // a click on it does nothing
+            ShowBalloon(notice.Title, notice.Text); // a click on it does nothing
         }
+    }
+
+    /// <summary>Looks once, off the UI thread, for a firmware update left half done.</summary>
+    private void CheckForUnfinishedFirmwareUpdate()
+    {
+        if (_firmwareUpdate is not { } store) return;
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                if (!FirmwareNotice.IsUnfinished(store.Load(), () => FirmwareNotice.OptionsPlusInstalled(), () => OptionsPlusProbe.IsRunning())) return;
+                Post(() =>
+                {
+                    _notices.UnfinishedFound();
+                    ShowDueNotice();
+                });
+            }
+            catch (Exception e)
+            {
+                _log.Error("firmware update check failed", e);
+            }
+        });
     }
 
     /// <summary>Re-reads the device DPI after Slender changed it, so status.json stays current.</summary>
@@ -1110,34 +1148,6 @@ public sealed class TrayApplication : IDisposable
     public void SetDpiCapabilities(Slender.Hidpp.DpiCapabilities? caps) => Post(() => { _dpiCaps = caps; _status.Changed(); });
 
     public void RefreshDpi() => Post(() => _ = RefreshDpiAsync());
-
-    /// <summary>Reads the device's running firmware once per connect (read-only) for Settings' Firmware rows.</summary>
-    private async Task RefreshFirmwareAsync(bool keyboard)
-    {
-        try
-        {
-            string? version = keyboard
-                ? _keyboard is null ? null : await _keyboard.GetFirmwareVersionAsync(_lifetime.Token)
-                : _mouse is null ? null : await _mouse.GetFirmwareVersionAsync(_lifetime.Token);
-            if (version is null)
-            {
-                return;
-            }
-
-            Post(() =>
-            {
-                if (keyboard) _keyboardFirmware = version; else _mouseFirmware = version;
-                _status.Changed();
-            });
-        }
-        catch (OperationCanceledException)
-        {
-        }
-        catch (Exception e)
-        {
-            _log.Error("firmware version read failed", e);
-        }
-    }
 
     /// <summary>Re-reads wheel resistance, Sense Panel force and haptic strength after a change or connect, so status.json stays current.</summary>
     public void RefreshMouseValues() => Post(() => _ = RefreshMouseValuesAsync());

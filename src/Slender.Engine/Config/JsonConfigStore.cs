@@ -31,6 +31,9 @@ public sealed class JsonConfigStore : IConfigStore
 
     public string FilePath => Path.Combine(_directory, FileName);
 
+    /// <summary>How a pause between two tries is waited out; tests replace it.</summary>
+    internal Action<int> Wait { get; init; } = Thread.Sleep;
+
     public SlenderConfig Load()
     {
         string path = FilePath;
@@ -42,7 +45,7 @@ public sealed class JsonConfigStore : IConfigStore
                 return SlenderConfig.Default;
             }
 
-            text = File.ReadAllText(path, Encoding.UTF8);
+            text = RetryingFile.Run(() => File.ReadAllText(path, Encoding.UTF8), Wait);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -67,18 +70,7 @@ public sealed class JsonConfigStore : IConfigStore
 
         Directory.CreateDirectory(_directory);
         string json = JsonSerializer.Serialize(ToDto(config), ConfigJsonContext.Default.ConfigDto);
-        string target = FilePath;
-        string temp = target + ".tmp";
-        try
-        {
-            File.WriteAllText(temp, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-            File.Move(temp, target, overwrite: true);
-        }
-        catch
-        {
-            TryDelete(temp);
-            throw;
-        }
+        RetryingFile.Replace(FilePath, temp => File.WriteAllText(temp, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false)), Wait);
     }
 
     /// <summary>Parses the file text. Throws FormatException (or JsonException) on anything unusable.</summary>
@@ -447,20 +439,6 @@ public sealed class JsonConfigStore : IConfigStore
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             // Could not move it aside; the next successful Save replaces it anyway.
-        }
-    }
-
-    private static void TryDelete(string path)
-    {
-        try
-        {
-            if (File.Exists(path))
-            {
-                File.Delete(path);
-            }
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
         }
     }
 
