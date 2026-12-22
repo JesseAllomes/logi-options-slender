@@ -458,7 +458,16 @@ public sealed partial class SlenderEngine : IDisposable
         try
         {
             var allowed = _config.Haptics.RingSource;
-            if (allowed == (signal.Source == RingerSignalSource.Base ? CallRingSource.Extension : CallRingSource.Base)) return;
+            bool fromBase = signal.Source == RingerSignalSource.Base;
+            if (allowed == (fromBase ? CallRingSource.Extension : CallRingSource.Base))
+            {
+                // The page polls just after its own ring start and gives up on "off", so with the base as ring source the dropped
+                // extension signal still opens and closes the command channel. No ring, no sound, no last-signal note. The page has two
+                // signals with a stop each, so while the base still rings only the base's own stop closes the channel.
+                if (fromBase) return;
+                if (signal.Start) ArmRingChannel(); else if (!Ringing) _ringChannel?.Disarm();
+                return;
+            }
             if (signal.Start) RingSignalReceived?.Invoke(this, new RingSignalEventArgs(DateTimeOffset.Now, signal.Source));
             RingerSession session;
             lock (_gate)
@@ -467,16 +476,22 @@ public sealed partial class SlenderEngine : IDisposable
                 if (_ringer is null)
                 {
                     _ringer = new RingerSession(_holdTimer, _queue, RingerCue, _player.Play, _player.Cancel, _hook.SetClickWatch, _log,
-                        () => RingSoundChoice(_config.Haptics, 0, null) is not null, StartRingSound, StopRingSound);
+                        () => RingSoundChoice(_config.Haptics, 0, null) is not null, StartRingSound, StopRingSound, _clock);
                     _hook.AnyButtonPressed += OnAnyButton;
                 }
                 session = _ringer;
             }
-            session.Signal(signal.Start);
-            if (!signal.Start) _ringChannel?.Disarm();
-            else if (RingButtons.AnyOn(_config.Haptics) && (RingerCue() is not null || RingSoundChoice(_config.Haptics, 0, null) is not null)) RingChannel.Arm();
+            session.Signal(signal.Start, fromBase ? RingFrom.HeadsetBase : RingFrom.Extension);
+            if (signal.Start) ArmRingChannel(); else _ringChannel?.Disarm();
         }
         catch (Exception ex) { SafeLog("ring signal failed", ex); }
+    }
+
+    /// <summary>Opens the command channel when a ring button is set and a ring would buzz or sound.</summary>
+    private void ArmRingChannel()
+    {
+        if (!RingButtons.AnyOn(_config.Haptics) || (RingerCue() is null && RingSoundChoice(_config.Haptics, 0, null) is null)) return;
+        lock (_ringChannelGate) { if (!_disposed) RingChannel.Arm(); } // Dispose takes this gate too: nothing is armed after it
     }
 
     /// <summary>Plays the ring sound; set by the tray. Null (tests, no audio) means no ring sound.</summary>
@@ -515,11 +530,12 @@ public sealed partial class SlenderEngine : IDisposable
     }
 
     private IRingCommandChannel? _ringChannel;
+    private readonly object _ringChannelGate = new(); // the pipe server and the headset reader may both arm first
 
     /// <summary>Where answer/reject commands wait for the extension's poll; made at the first ring start with ring buttons set. Tests swap it.</summary>
     internal IRingCommandChannel RingChannel
     {
-        get => _ringChannel ??= new RingCommandServer();
+        get { lock (_ringChannelGate) return _ringChannel ??= new RingCommandServer(); }
         set => _ringChannel = value;
     }
 
@@ -537,7 +553,7 @@ public sealed partial class SlenderEngine : IDisposable
     /// <summary>While a call rings, the answer/reject button is taken: true when this press was one (the caller swallows it). Hook thread.</summary>
     private bool TryRingButton(ushort id)
     {
-        if (RingButtons.Match(_config.Haptics, id) is not { } command || _ringer is not { } session || !session.TryConsume()) return false;
+        if (RingButtons.Match(_config.Haptics, id) is not { } command || _ringer is not { } session || !session.TryConsume(command)) return false;
         RingChannel.Offer(command);
         return true;
     }
@@ -1512,7 +1528,7 @@ public sealed partial class SlenderEngine : IDisposable
         _hook.MouseMoved -= OnHookMove;
         _hook.AnyButtonPressed -= OnAnyButton;
         _ringer?.Dispose();
-        _ringChannel?.Dispose();
+        lock (_ringChannelGate) _ringChannel?.Dispose();
         AbortGesture();
         _foreground.Changed -= OnForegroundChanged;
         lock (_gate) { _foregroundDebounce?.Cancel(); _thumbRetry?.Cancel(); }

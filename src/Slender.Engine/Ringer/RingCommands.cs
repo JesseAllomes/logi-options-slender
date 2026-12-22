@@ -33,10 +33,10 @@ public static class RingButtons
 /// <summary>Where a pressed ring button's command waits for the extension to fetch it.</summary>
 internal interface IRingCommandChannel : IDisposable
 {
-    /// <summary>A ring started: from now the extension may poll.</summary>
+    /// <summary>A ring started: from now the extension may poll. Again in the same ring changes nothing; after a stop it begins at "none".</summary>
     void Arm();
 
-    /// <summary>The ring ended: stop answering polls, unless a command is still waiting to be fetched.</summary>
+    /// <summary>The ring ended: stop answering polls; a command still waiting stays a few seconds for the next poll.</summary>
     void Disarm();
 
     /// <summary>A ring button was pressed: hand this to the next poll.</summary>
@@ -46,14 +46,16 @@ internal interface IRingCommandChannel : IDisposable
 /// <summary>
 /// The pipe the native host polls (<c>\\.\pipe\Slender.RingCmd</c>, current user only). It exists only from a ring start with ring buttons
 /// set until the command has been fetched, the ring stops or 100 s pass; a poll then reads one line: <c>none</c> (armed, nothing yet),
-/// <c>answer</c> or <c>reject</c>. No pipe means <c>off</c> to the client, so the extension stops polling.
+/// <c>answer</c> or <c>reject</c>. No pipe means <c>off</c> to the client, so the extension stops polling. A command not yet fetched
+/// when the ring stops is dropped after <c>graceMs</c>, so it can never answer a later call.
 /// </summary>
-internal sealed class RingCommandServer(string pipeName = RingCommandPipe.PipeName) : IRingCommandChannel
+internal sealed class RingCommandServer(string pipeName = RingCommandPipe.PipeName, int graceMs = 3000) : IRingCommandChannel
 {
     private const int LifeMs = 100_000;
     private readonly object _gate = new();
     private CancellationTokenSource? _cts; // null = idle
     private string _state = RingCommandPipe.None;
+    private bool _stopped; // the ring ended with a command still waiting: the grace is running
 
     public bool IsArmed { get { lock (_gate) return _cts is not null; } }
 
@@ -61,8 +63,10 @@ internal sealed class RingCommandServer(string pipeName = RingCommandPipe.PipeNa
     {
         lock (_gate)
         {
-            if (_cts is not null) return;
+            if (_cts is { IsCancellationRequested: false } && !_stopped) return; // the same ring
+            Stop(); // a last ring's server never serves this one
             _state = RingCommandPipe.None;
+            _stopped = false;
             var cts = _cts = new CancellationTokenSource(LifeMs);
             _ = Task.Run(() => Serve(cts));
         }
@@ -72,7 +76,7 @@ internal sealed class RingCommandServer(string pipeName = RingCommandPipe.PipeNa
     {
         lock (_gate)
         {
-            if (_cts is not null) _state = command == RingCommand.Answer ? RingCommandPipe.Answer : RingCommandPipe.Reject;
+            if (_cts is not null && !_stopped) _state = command == RingCommand.Answer ? RingCommandPipe.Answer : RingCommandPipe.Reject;
         }
     }
 
@@ -80,7 +84,10 @@ internal sealed class RingCommandServer(string pipeName = RingCommandPipe.PipeNa
     {
         lock (_gate)
         {
-            if (_state == RingCommandPipe.None) Stop();
+            if (_cts is null || _stopped) return; // a second stop does not lengthen the grace
+            if (_state == RingCommandPipe.None) { Stop(); return; }
+            _stopped = true;
+            try { _cts.CancelAfter(graceMs); } catch (ObjectDisposedException) { } // replaces the 100 s limit: no second timer
         }
     }
 
@@ -100,7 +107,11 @@ internal sealed class RingCommandServer(string pipeName = RingCommandPipe.PipeNa
             {
                 await pipe.WaitForConnectionAsync(cts.Token).ConfigureAwait(false);
                 string state;
-                lock (_gate) state = _state;
+                lock (_gate)
+                {
+                    if (_cts != cts) break; // the state now belongs to a newer ring's server
+                    state = _state;
+                }
                 await pipe.WriteAsync(Encoding.ASCII.GetBytes(state + "\n"), cts.Token).ConfigureAwait(false);
                 await pipe.FlushAsync(cts.Token).ConfigureAwait(false);
                 await Task.Run(pipe.WaitForPipeDrain).ConfigureAwait(false); // the client must have read it before the pipe goes
