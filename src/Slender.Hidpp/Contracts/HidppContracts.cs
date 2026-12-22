@@ -110,6 +110,12 @@ public sealed record HostsInfo(int Current, IReadOnlyList<HostEntry> Hosts)
 /// </summary>
 public interface ILogiMouse : IDisposable
 {
+    /// <summary>Lets go of the mouse: diverts undone, nothing sent until <see cref="TakeBack"/>. Returns at once.</summary>
+    void StandDown() { }
+
+    /// <summary>Connects again and re-applies everything after <see cref="StandDown"/>.</summary>
+    void TakeBack() { }
+
     string Name { get; }
     bool IsConnected { get; }
 

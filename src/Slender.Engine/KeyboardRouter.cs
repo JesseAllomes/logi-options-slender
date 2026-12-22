@@ -32,6 +32,7 @@ public sealed class KeyboardRouter : IDisposable
     private bool?[]? _channels;     // per-channel Fn as last saved or reported (the keyboard keeps its own)
     private Task _chain = Task.CompletedTask;
     private bool _started, _disposed;
+    private volatile bool _standDown;  // let go of the keyboard: nothing is read or written
 
     public KeyboardRouter(ILogiKeyboard keyboard, IForegroundApp foreground, IActionExecutor executor,
         SlenderConfig config, ILog? log = null)
@@ -152,6 +153,32 @@ public sealed class KeyboardRouter : IDisposable
         _ = PollFnLockAsync();
     }
 
+    /// <summary>Lets go of the keyboard: held keys are released and nothing is read or written until <see cref="TakeBack"/>.</summary>
+    public void StandDown()
+    {
+        lock (_gate)
+        {
+            if (_disposed || _standDown) return;
+            _standDown = true;
+        }
+        _queue.Post(ReleaseAllHeld);
+        _keyboard.StandDown();
+    }
+
+    public void TakeBack()
+    {
+        bool started, never;
+        lock (_gate)
+        {
+            if (_disposed || !_standDown) return;
+            _standDown = false;
+            started = _started;
+            never = _fnLock is null; // stood down before the first apply: that one must still not push Fn lock
+        }
+        _keyboard.TakeBack();
+        if (started) Apply(force: never); // settings changed while away
+    }
+
     /// <summary>Swaps the config; re-diverts if the bound key set changed and re-applies Fn lock if it changed.</summary>
     public void ApplyConfig(SlenderConfig config)
     {
@@ -169,7 +196,7 @@ public sealed class KeyboardRouter : IDisposable
         var channels = _config.Keyboard.FnLockChannels.ToArray();
         lock (_gate)
         {
-            if (_disposed) return;
+            if (_disposed || _standDown) return; // nothing is marked as sent while away
             // Serialised so a slow earlier call cannot overwrite a newer one.
             if (force || !_diverted.SequenceEqual(set))
             {
@@ -370,7 +397,7 @@ public sealed class KeyboardRouter : IDisposable
             while (!_cts.IsCancellationRequested)
             {
                 await Task.Delay(FnPollMs, _cts.Token).ConfigureAwait(false);
-                if (!_keyboard.IsConnected || _fnWritePending) continue;
+                if (_standDown || !_keyboard.IsConnected || _fnWritePending) continue;
                 try { await _keyboard.ReadFnLockAsync(_cts.Token).ConfigureAwait(false); } // raises FnLockRead
                 catch (OperationCanceledException) { throw; }
                 catch (Exception ex) { _log.Error("Fn lock read failed", ex); }

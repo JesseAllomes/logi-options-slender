@@ -13,6 +13,7 @@ public sealed partial class SlenderEngine
     /// <summary>Hook thread, O(1): a native main wheel turn. Swallowed and resent scaled when the app has its own speed.</summary>
     private void OnVerticalWheel(object? sender, HookWheelEventArgs e)
     {
+        if (_standDown) return;
         try
         {
             if (_ringOpen) return; // the ring takes the wheel through its own capture

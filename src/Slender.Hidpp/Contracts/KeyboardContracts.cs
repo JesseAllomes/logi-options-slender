@@ -90,6 +90,12 @@ public static class SpareKeys
 /// </summary>
 public interface ILogiKeyboard : IDisposable
 {
+    /// <summary>Lets go of the keyboard: diverts undone, nothing sent until <see cref="TakeBack"/>. Returns at once.</summary>
+    void StandDown() { }
+
+    /// <summary>Connects again and re-applies everything after <see cref="StandDown"/>.</summary>
+    void TakeBack() { }
+
     string Name { get; }
     bool IsConnected { get; }
 

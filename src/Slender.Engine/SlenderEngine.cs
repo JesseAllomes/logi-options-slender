@@ -52,6 +52,7 @@ public sealed partial class SlenderEngine : IDisposable
     private readonly AppDpiWriter _dpiWriter;
     private Task _dpiTail = Task.CompletedTask; // under _gate: the newest per-app DPI write, so tests and the tray can wait for it
     private bool _started, _disposed;
+    private volatile bool _standDown;          // let go of the mouse: hook input passes through untouched
     private bool _thumbWanted, _thumbHid; // under _gate: the divert we asked for / the device confirmed it (HID++ path live)
     private long _thumbHidSince, _lastDivertRepair = long.MinValue / 2; // under _gate: when the divert was confirmed / last re-taken
     private volatile bool _ringOpen;
@@ -109,6 +110,40 @@ public sealed partial class SlenderEngine : IDisposable
     public event EventHandler<int>? RingThumbWheel;
 
     public SlenderConfig Config => _config;
+
+    /// <summary>
+    /// Lets go of the mouse (another driver or a firmware update wants it): hook input passes through, anything held is released
+    /// and the device is left alone until <see cref="TakeBack"/>. The hook stays installed and the call ring keeps working.
+    /// </summary>
+    public void StandDown()
+    {
+        KeyValuePair<ushort, ActionSpec>[] hooked;
+        lock (_gate)
+        {
+            if (_disposed || _standDown) return;
+            _standDown = true;
+            hooked = [.. _hookActive];
+            _hookActive.Clear();
+        }
+        ReleaseAllInput();
+        foreach (var (key, action) in hooked)
+        {
+            var id = key;
+            if (action is ActionSpec.TapHold) _queue.Post(() => AbortTapHold(id));
+            else _queue.Post(() => RunHookAction(id, action, false));
+        }
+        _mouse.StandDown();
+    }
+
+    public void TakeBack()
+    {
+        lock (_gate)
+        {
+            if (_disposed || !_standDown) return;
+            _standDown = false;
+        }
+        _mouse.TakeBack();
+    }
 
     public void Start()
     {
@@ -495,7 +530,7 @@ public sealed partial class SlenderEngine : IDisposable
     private void OnAnyButton(object? sender, HookClickEventArgs e)
     {
         // A ring button's press is consumed by OnHookButton (which ends the ring); ending it here first would let that press through.
-        if (e.Button is { } b && _ringer?.IsRinging == true && RingButtons.Match(_config.Haptics, (ushort)b) is not null) return;
+        if (!_standDown && e.Button is { } b && _ringer?.IsRinging == true && RingButtons.Match(_config.Haptics, (ushort)b) is not null) return;
         _ringer?.OnClick();
     }
 
@@ -655,6 +690,7 @@ public sealed partial class SlenderEngine : IDisposable
 
     private void OnHookMove(object? sender, HookMoveEventArgs e)
     {
+        if (_standDown) return;
         try
         {
             bool live = _gestureRaw ? _gesture.IsLive(_clock()) : _gesture.Add(e.Dx, e.Dy, _clock());
@@ -748,6 +784,7 @@ public sealed partial class SlenderEngine : IDisposable
 
     private void OnHookButton(object? sender, HookButtonEventArgs e)
     {
+        if (_standDown) return;
         try
         {
             var id = (ushort)e.Button;
@@ -817,6 +854,7 @@ public sealed partial class SlenderEngine : IDisposable
     /// </summary>
     private void OnRotation(object? sender, ThumbWheelRotatedEventArgs e)
     {
+        if (_standDown) return;
         try
         {
             _lastRotation = _clock();
@@ -1377,37 +1415,37 @@ public sealed partial class SlenderEngine : IDisposable
         try
         {
             if (connected) EvaluateThumb(force: true, _clock()); // a reconnect re-applies the mouse's own desired wheel state
-            else
-            {
-                lock (_gate) { _thumbHid = false; _thumbWanted = false; } // the hook is the fallback until the device is back
-                _topSecond = null; // a held top button can never report its release
-                _queue.Post(() => _topPressed = false);
-                ReleaseHoldSoon("mouse disconnected");
-                if (_touch.Reset()) _queue.Post(() => HandleTouchUp(false));
-            }
-            if (!connected)
-            {
-                AbortGesture(); // a held gesture button can never be released once the device is gone
-                // The device is gone: its held controls will never report a release, so release their actions now.
-                KeyValuePair<ushort, ActionSpec>[] held;
-                lock (_gate) { held = [.. _active]; _active.Clear(); }
-                foreach (var (key, action) in held)
-                {
-                    if (action is ActionSpec.None) continue;
-                    try
-                    {
-                        if (action is ActionSpec.TapHold) { var id = key; _queue.Post(() => AbortTapHold(id)); }
-                        else if (action is ActionSpec.ActionsRing) RaiseRing(false);
-                        else _queue.Post(() => ReleaseHeld(action));
-                    }
-                    catch (Exception ex) { SafeLog("held control release failed", ex); }
-                }
-            }
+            else ReleaseAllInput();
             PublishStatus(connected);
             _dpiWriter.Reset(); // connected or not, what the mouse held is gone
             if (connected) { _ = FetchBatteryAsync(); _ = FetchDpiAsync(); QueueDpiApply(); }
         }
         catch (Exception ex) { SafeLog("connection handler failed", ex); }
+    }
+
+    /// <summary>The device is gone or let go: everything held is released now, because no release will be seen.</summary>
+    private void ReleaseAllInput()
+    {
+        lock (_gate) { _thumbHid = false; _thumbWanted = false; } // the hook is the fallback until the device is back
+        _topSecond = null; // a held top button can never report its release
+        _queue.Post(() => _topPressed = false);
+        ReleaseHoldSoon("mouse disconnected");
+        if (_touch.Reset()) _queue.Post(() => HandleTouchUp(false));
+        AbortGesture(); // a held gesture button can never be released once the device is gone
+        // The device is gone: its held controls will never report a release, so release their actions now.
+        KeyValuePair<ushort, ActionSpec>[] held;
+        lock (_gate) { held = [.. _active]; _active.Clear(); }
+        foreach (var (key, action) in held)
+        {
+            if (action is ActionSpec.None) continue;
+            try
+            {
+                if (action is ActionSpec.TapHold) { var id = key; _queue.Post(() => AbortTapHold(id)); }
+                else if (action is ActionSpec.ActionsRing) RaiseRing(false);
+                else _queue.Post(() => ReleaseHeld(action));
+            }
+            catch (Exception ex) { SafeLog("held control release failed", ex); }
+        }
     }
 
     /// <summary>

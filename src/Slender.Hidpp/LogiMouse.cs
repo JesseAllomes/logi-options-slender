@@ -94,9 +94,10 @@ public sealed class LogiMouse : LogiDeviceBase, ILogiMouse
             thumb = _thumbDesired; invert = _thumbInvertDesired; smartShift = _smartShiftDesired; smooth = _smoothDesired; dpi = _dpiDesired;
             torque = _torqueDesired; force = _forceDesired; haptic = _hapticDesired;
         }
-        if (await TrySetThumbAsync(s, thumb, invert, ct).ConfigureAwait(false))
+        if (thumb) lock (State) _thumbApplied = true; // before the write: one cancelled on the wire must still be undone
+        if (!await TrySetThumbAsync(s, thumb, invert, ct).ConfigureAwait(false)) lock (State) _thumbApplied = false;
+        else
         {
-            if (thumb) lock (State) _thumbApplied = true;
             await ReadThumbCapsAsync(s, ct).ConfigureAwait(false); // only when the wheel answered: no extra wait on a device without 0x2150
         }
         if (smartShift is { } ss) await TrySetSmartShiftAsync(s, ss, ct).ConfigureAwait(false);

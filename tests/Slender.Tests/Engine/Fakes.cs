@@ -12,6 +12,9 @@ internal sealed class InlineQueue : IWorkQueue
 internal sealed class FakeMouse : ILogiMouse
 {
     public string Name => "fake";
+    public int StandDowns, TakeBacks;
+    public void StandDown() => StandDowns++;
+    public void TakeBack() => TakeBacks++;
     public bool IsConnected { get; set; } = true;
     public event EventHandler<bool>? ConnectionChanged;
     public event EventHandler<ButtonEvent>? ButtonChanged;

@@ -1,0 +1,74 @@
+using Slender.Engine;
+using Slender.Hidpp;
+using Slender.Tests.Hidpp;
+
+namespace Slender.Tests.Engine;
+
+public class StandDownEngineTests
+{
+    private static readonly ActionSpec Keys = new ActionSpec.Keys("Ctrl+M");
+    private const ushort Back = (ushort)HookButton.Back;
+
+    [Fact]
+    public void Held_controls_are_released_once_and_hook_input_passes_through()
+    {
+        var cfg = SlenderConfig.Default with
+        {
+            Profiles = [new Profile(null, new Dictionary<ushort, ActionSpec> { [Back] = Keys, [ControlId.ModeShift] = Keys })],
+        };
+        var mouse = new FakeMouse();
+        var hook = new FakeHook();
+        var exec = new FakeExecutor();
+        using var engine = new SlenderEngine(mouse, hook, new FakeForeground(), new FakeExcel(), exec, cfg, new ListLog(), new InlineQueue(), () => 0, new FakeHoldTimer());
+        engine.Start();
+        Assert.True(hook.Button(HookButton.Back, true).Handled);
+        mouse.Press(ControlId.ModeShift, true);
+        exec.Calls.Clear();
+
+        engine.StandDown();
+        engine.StandDown();
+        Assert.Equal(1, mouse.StandDowns);
+        Assert.Equal([(Keys, false), (Keys, false)], exec.Calls);
+
+        Assert.False(hook.Button(HookButton.Back, false).Handled);
+        mouse.Press(ControlId.ModeShift, false);
+        Assert.False(hook.Button(HookButton.Back, true).Handled);
+        Assert.False(hook.Wheel(120).Handled);
+        Assert.False(hook.MainWheel(120).Handled);
+        Assert.Equal(2, exec.Calls.Count);
+
+        engine.TakeBack();
+        engine.TakeBack();
+        Assert.Equal(1, mouse.TakeBacks);
+        Assert.True(hook.Button(HookButton.Back, true).Handled);
+    }
+
+    [Fact]
+    public async Task Keyboard_router_releases_held_keys_and_sends_nothing_until_TakeBack()
+    {
+        var cfg = SlenderConfig.Default with
+        {
+            Profiles = [new Profile(null, new Dictionary<ushort, ActionSpec>()) { KeyBindings = new Dictionary<ushort, ActionSpec> { [KeyboardId.Mute] = Keys } }],
+            Keyboard = new KeyboardSettings(false),
+        };
+        var kb = new FakeKeyboard();
+        var exec = new FakeExecutor();
+        using var router = new KeyboardRouter(kb, new FakeForeground(), exec, cfg, new ListLog(), new InlineQueue()) { ForegroundDebounceMs = 0 };
+        router.StandDown();
+        router.Start(); // stood down before the first apply
+        Assert.Empty(kb.Diverts);
+        router.TakeBack();
+        await Wait.UntilAsync(() => kb.Disabled.Count == 1); // the last step of the apply chain
+        Assert.Single(kb.Diverts);
+        Assert.Equal(0, kb.FnCount); // start never writes Fn lock
+
+        router.StandDown();
+        router.StandDown();
+        router.ApplyConfig(cfg with { Keyboard = new KeyboardSettings(true) });
+        Assert.Single(kb.Diverts);
+        Assert.Equal(0, kb.FnCount);
+        Assert.Equal(2, kb.StandDowns);
+        router.TakeBack();
+        await Wait.UntilAsync(() => kb.FnCount == 1); // the change made while away is written once
+    }
+}
