@@ -13,7 +13,8 @@ public class RingAlwaysOnTests
         public bool Armed;
         public int Arms;
         public List<RingCommand> Offers { get; } = [];
-        public void Arm() { Armed = true; Arms++; }
+        public bool NewCall;
+        public void Arm(bool newCall = false) { Armed = true; Arms++; NewCall = newCall; }
         public void Disarm() => Armed = false;
         public void Offer(RingCommand command) => Offers.Add(command);
         public void Dispose() => Armed = false;
@@ -124,6 +125,30 @@ public class RingAlwaysOnTests
         Assert.Equal(0, r.Channel.Arms);
     }
 
+    [Fact]
+    public void With_two_page_signals_only_the_last_stop_disarms()
+    {
+        using var r = Make(CallRingSource.Base);
+        r.Signal(true, RingerSignalSource.Headset);
+        r.Signal(true, RingerSignalSource.Notification);
+        r.Signal(false, RingerSignalSource.Notification);
+        Assert.True(r.Channel.Armed);
+        r.Signal(false, RingerSignalSource.Headset);
+        Assert.False(r.Channel.Armed);
+    }
+
+    [Fact]
+    public void A_new_page_call_is_marked_and_the_second_signal_is_not()
+    {
+        using var r = Make(CallRingSource.Base);
+        r.Signal(true, RingerSignalSource.Base);
+        Assert.False(r.Channel.NewCall);
+        r.Signal(true, RingerSignalSource.Headset);
+        Assert.True(r.Channel.NewCall);
+        r.Signal(true, RingerSignalSource.Notification);
+        Assert.False(r.Channel.NewCall);
+    }
+
     // ---- the pipe: a command nobody fetched ----
 
     private static string PipeName() => "Slender.Test." + Guid.NewGuid().ToString("N");
@@ -150,6 +175,20 @@ public class RingAlwaysOnTests
         Assert.False(SpinWait.SpinUntil(() => !server.IsArmed, 400)); // the old grace does not end the new ring
         Assert.Equal(RingCommandPipe.None, Reply(name));
         server.Offer(RingCommand.Reject);
+        Assert.Equal(RingCommandPipe.Reject, Reply(name));
+    }
+
+    [Fact]
+    public void A_press_before_the_pages_call_is_never_handed_to_it()
+    {
+        string name = PipeName();
+        using var server = new RingCommandServer(name);
+        server.Arm();
+        server.Offer(RingCommand.Answer);
+        server.Arm(newCall: true);
+        Assert.Equal(RingCommandPipe.None, Reply(name));
+        server.Offer(RingCommand.Reject);
+        server.Arm();
         Assert.Equal(RingCommandPipe.Reject, Reply(name));
     }
 

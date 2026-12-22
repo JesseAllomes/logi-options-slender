@@ -121,6 +121,8 @@ internal sealed class FakeHook : IInputHook
     private EventHandler<HookClickEventArgs>? _anyButton;
     public event EventHandler<HookClickEventArgs>? AnyButtonPressed { add { _anyButton += value; ClickSubscribers++; } remove { _anyButton -= value; ClickSubscribers--; } }
     public void SetClickWatch(bool on) => ClickWatch = on;
+    public bool Passive;
+    public void SetPassive(bool on) => Passive = on;
     /// <summary>Presses a button like the real hook: reported only while the click watch is on.</summary>
     public void Click(HookButton? button = null) { if (ClickWatch) _anyButton?.Invoke(this, new HookClickEventArgs(button)); }
     public event EventHandler<HookButtonEventArgs>? ButtonChanged;

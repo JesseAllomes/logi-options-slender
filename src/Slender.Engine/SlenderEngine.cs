@@ -113,7 +113,8 @@ public sealed partial class SlenderEngine : IDisposable
 
     /// <summary>
     /// Lets go of the mouse (another driver or a firmware update wants it): hook input passes through, anything held is released
-    /// and the device is left alone until <see cref="TakeBack"/>. The hook stays installed and the call ring keeps working.
+    /// and the device is left alone until <see cref="TakeBack"/>. The hook is taken out, and comes back only while a call rings so
+    /// a click still silences it; the call ring keeps working.
     /// </summary>
     public void StandDown()
     {
@@ -132,6 +133,7 @@ public sealed partial class SlenderEngine : IDisposable
             if (action is ActionSpec.TapHold) _queue.Post(() => AbortTapHold(id));
             else _queue.Post(() => RunHookAction(id, action, false));
         }
+        _hook.SetPassive(true);
         _mouse.StandDown();
     }
 
@@ -142,6 +144,7 @@ public sealed partial class SlenderEngine : IDisposable
             if (_disposed || !_standDown) return;
             _standDown = false;
         }
+        _hook.SetPassive(false);
         _mouse.TakeBack();
     }
 
@@ -442,6 +445,23 @@ public sealed partial class SlenderEngine : IDisposable
     // ---- 3CX ringer (docs/3cx-ringer.md): nothing exists until the first ring signal arrives ----
 
     private RingerSession? _ringer;
+    private int _pageSignals; // under _ringSignalGate: which of the page's two signals are on, one bit each
+    private readonly object _ringSignalGate = new();
+
+    /// <summary>Follows the page's two signals. NewCall: the first start of a call on the page. PageRings: the page still polls.</summary>
+    private (bool NewCall, bool PageRings) NotePageSignal(RingSignal signal)
+    {
+        lock (_ringSignalGate)
+        {
+            int before = _pageSignals;
+            if (signal.Source != RingerSignalSource.Base)
+            {
+                int bit = 1 << (int)signal.Source;
+                _pageSignals = signal.Start ? before | bit : before & ~bit;
+            }
+            return (before == 0 && _pageSignals != 0, _pageSignals != 0);
+        }
+    }
 
     /// <summary>A call is ringing: ordinary buzzes are dropped so they never cut the ringer.</summary>
     public bool Ringing => _ringer?.IsRinging == true;
@@ -459,13 +479,14 @@ public sealed partial class SlenderEngine : IDisposable
         {
             var allowed = _config.Haptics.RingSource;
             bool fromBase = signal.Source == RingerSignalSource.Base;
+            var page = NotePageSignal(signal);
             if (allowed == (fromBase ? CallRingSource.Extension : CallRingSource.Base))
             {
                 // The page polls just after its own ring start and gives up on "off", so with the base as ring source the dropped
                 // extension signal still opens and closes the command channel. No ring, no sound, no last-signal note. The page has two
-                // signals with a stop each, so while the base still rings only the base's own stop closes the channel.
+                // signals with a stop each, and only its last stop closes the channel.
                 if (fromBase) return;
-                if (signal.Start) ArmRingChannel(); else if (!Ringing) _ringChannel?.Disarm();
+                if (signal.Start) ArmRingChannel(page.NewCall); else if (!page.PageRings) _ringChannel?.Disarm();
                 return;
             }
             if (signal.Start) RingSignalReceived?.Invoke(this, new RingSignalEventArgs(DateTimeOffset.Now, signal.Source));
@@ -482,16 +503,16 @@ public sealed partial class SlenderEngine : IDisposable
                 session = _ringer;
             }
             session.Signal(signal.Start, fromBase ? RingFrom.HeadsetBase : RingFrom.Extension);
-            if (signal.Start) ArmRingChannel(); else _ringChannel?.Disarm();
+            if (signal.Start) ArmRingChannel(page.NewCall); else _ringChannel?.Disarm();
         }
         catch (Exception ex) { SafeLog("ring signal failed", ex); }
     }
 
     /// <summary>Opens the command channel when a ring button is set and a ring would buzz or sound.</summary>
-    private void ArmRingChannel()
+    private void ArmRingChannel(bool newCall)
     {
         if (!RingButtons.AnyOn(_config.Haptics) || (RingerCue() is null && RingSoundChoice(_config.Haptics, 0, null) is null)) return;
-        lock (_ringChannelGate) { if (!_disposed) RingChannel.Arm(); } // Dispose takes this gate too: nothing is armed after it
+        lock (_ringChannelGate) { if (!_disposed) RingChannel.Arm(newCall); } // Dispose takes this gate too: nothing is armed after it
     }
 
     /// <summary>Plays the ring sound; set by the tray. Null (tests, no audio) means no ring sound.</summary>

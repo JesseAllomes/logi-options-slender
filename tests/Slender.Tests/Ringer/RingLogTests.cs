@@ -127,7 +127,7 @@ public class RingLogTests
 
     private sealed class NoChannel : IRingCommandChannel
     {
-        public void Arm() { }
+        public void Arm(bool newCall = false) { }
         public void Disarm() { }
         public void Offer(RingCommand command) { }
         public void Dispose() { }

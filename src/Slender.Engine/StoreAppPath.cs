@@ -63,7 +63,7 @@ public static partial class StoreAppPath
     private const int ErrorInsufficientBuffer = 122;
 
     /// <summary>The current user's installed packages of a family, with their folders.</summary>
-    private static unsafe IReadOnlyList<(string FullName, string Path)> Installed(string family)
+    internal static unsafe IReadOnlyList<(string FullName, string Path)> Installed(string family)
     {
         uint count = 0, length = 0;
         // No packages: success with a zero count. Otherwise the first call only reports the sizes.

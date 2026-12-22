@@ -71,4 +71,16 @@ public class StandDownEngineTests
         router.TakeBack();
         await Wait.UntilAsync(() => kb.FnCount == 1); // the change made while away is written once
     }
+
+    [Fact]
+    public void The_hook_is_out_while_stood_down()
+    {
+        var hook = new FakeHook();
+        using var engine = new SlenderEngine(new FakeMouse(), hook, new FakeForeground(), new FakeExcel(), new FakeExecutor(), SlenderConfig.Default, new ListLog(), new InlineQueue(), () => 0, new FakeHoldTimer());
+        engine.Start();
+        engine.StandDown();
+        Assert.True(hook.Passive);
+        engine.TakeBack();
+        Assert.False(hook.Passive);
+    }
 }

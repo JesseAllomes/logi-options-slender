@@ -33,8 +33,11 @@ public static class RingButtons
 /// <summary>Where a pressed ring button's command waits for the extension to fetch it.</summary>
 internal interface IRingCommandChannel : IDisposable
 {
-    /// <summary>A ring started: from now the extension may poll. Again in the same ring changes nothing; after a stop it begins at "none".</summary>
-    void Arm();
+    /// <summary>
+    /// A ring started: from now the extension may poll. Again in the same ring changes nothing; after a stop, or when
+    /// <paramref name="newCall"/> (the page's first signal of a call), it begins at "none": a press made before that call is never handed to it.
+    /// </summary>
+    void Arm(bool newCall = false);
 
     /// <summary>The ring ended: stop answering polls; a command still waiting stays a few seconds for the next poll.</summary>
     void Disarm();
@@ -59,11 +62,15 @@ internal sealed class RingCommandServer(string pipeName = RingCommandPipe.PipeNa
 
     public bool IsArmed { get { lock (_gate) return _cts is not null; } }
 
-    public void Arm()
+    public void Arm(bool newCall = false)
     {
         lock (_gate)
         {
-            if (_cts is { IsCancellationRequested: false } && !_stopped) return; // the same ring
+            if (_cts is { IsCancellationRequested: false } && !_stopped) // the same ring
+            {
+                if (newCall) _state = RingCommandPipe.None;
+                return;
+            }
             Stop(); // a last ring's server never serves this one
             _state = RingCommandPipe.None;
             _stopped = false;

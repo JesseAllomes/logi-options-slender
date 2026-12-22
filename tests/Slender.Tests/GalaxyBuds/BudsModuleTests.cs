@@ -110,11 +110,14 @@ public sealed class BudsModuleTests
     private BudsModule Connected(out FakeBudsLink link, byte[]? esu = null)
     {
         var m = Make();
+        var handled = new ManualResetEventSlim(); // raised after the reader has reported the link up: a Stop before that reports "down" twice
+        m.StateChanged += handled.Set;
         m.Start();
         Until(() => _transport.Creates == 1, "connect attempt");
         link = _transport.Last;
         SendStatus(link, esu);
-        Until(() => m.LinkUp, "link up");
+        Until(() => m.LinkUp && handled.IsSet, "link up");
+        m.StateChanged -= handled.Set;
         return m;
     }
 

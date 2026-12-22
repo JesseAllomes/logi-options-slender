@@ -42,7 +42,50 @@ public sealed class LowLevelMouseHook : IInputHook
 
     public event EventHandler<HookClickEventArgs>? AnyButtonPressed;
 
-    public void SetClickWatch(bool on) => _clickWatch = on;
+    public void SetClickWatch(bool on)
+    {
+        _clickWatch = on;
+        if (_passive) AskSync();
+    }
+
+    private volatile bool _passive;
+
+    public void SetPassive(bool on)
+    {
+        if (_passive == on) return;
+        _passive = on;
+        AskSync();
+    }
+
+    internal static bool HookWanted(bool passive, bool clickWatch) => !passive || clickWatch;
+
+    private void AskSync()
+    {
+        uint id = _threadId;
+        if (id != 0) NativeMethods.PostThreadMessage(id, NativeMethods.WM_HOOKSYNC, 0, 0);
+    }
+
+    /// <summary>Hook thread only: installs or removes the hook to match <see cref="HookWanted"/>.</summary>
+    private void SyncHook()
+    {
+        bool wanted = HookWanted(_passive, _clickWatch);
+        if (wanted == (_hook != 0)) return;
+        if (!wanted)
+        {
+            NativeMethods.UnhookWindowsHookEx(_hook);
+            _hook = 0;
+            _pairing.Reset();
+            _ringPairing.Reset();
+            return;
+        }
+        for (int tries = 0; tries < 5; tries++)
+        {
+            if (tries > 0) Thread.Sleep(200); // no hook is installed then
+            _hook = NativeMethods.SetWindowsHookEx(NativeMethods.WH_MOUSE_LL, _proc, NativeMethods.GetModuleHandle(null), 0);
+            if (_hook != 0) return;
+        }
+        _log.Error("the mouse hook could not be put back");
+    }
 
     /// <summary>
     /// While on, left/right button presses and both wheels are swallowed and reported through <see cref="RingInput"/>
@@ -88,13 +131,14 @@ public sealed class LowLevelMouseHook : IInputHook
                 {
                     while (NativeMethods.GetMessage(out var msg, 0, 0, 0) > 0)
                     {
+                        if (msg.Hwnd == 0 && msg.Message == NativeMethods.WM_HOOKSYNC) { SyncHook(); continue; }
                         NativeMethods.TranslateMessage(ref msg);
                         NativeMethods.DispatchMessage(ref msg);
                     }
                 }
                 finally
                 {
-                    NativeMethods.UnhookWindowsHookEx(_hook);
+                    if (_hook != 0) NativeMethods.UnhookWindowsHookEx(_hook);
                     _hook = 0;
                 }
             }) { IsBackground = true, Name = "Slender.MouseHook" };
@@ -105,6 +149,7 @@ public sealed class LowLevelMouseHook : IInputHook
                 _thread = null;
                 throw new InvalidOperationException("Could not install the low-level mouse hook.", failure);
             }
+            if (_passive) AskSync();
         }
     }
 

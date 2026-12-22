@@ -86,4 +86,24 @@ public class StoreAppPathTests
         ex.Execute(new ActionSpec.Launch("app", "-x"), true);
         Assert.Equal([("app.new", (string?)"-x")], shell.Opened);
     }
+
+    [Fact]
+    public void Windows_lists_the_packages_of_a_family()
+    {
+        var found = StoreAppPath.Installed("Microsoft.Windows.ShellExperienceHost_cw5n1h2txyewy"); // part of every Windows desktop
+        Assert.NotEmpty(found);
+        Assert.All(found, package =>
+        {
+            Assert.StartsWith("Microsoft.Windows.ShellExperienceHost_", package.FullName);
+            Assert.True(Directory.Exists(package.Path));
+        });
+    }
+
+    [Fact]
+    public void An_unknown_family_has_no_packages()
+    {
+        Assert.Empty(StoreAppPath.Installed("Slender.NoSuchApp_0123456789abc"));
+        string target = @"C:\Program Files\WindowsApps\Slender.NoSuchApp_1.0.0.0_x64__0123456789abc\a.exe";
+        Assert.Equal(target, StoreAppPath.Current(target));
+    }
 }

@@ -11,7 +11,7 @@ public class RingButtonsTests
     {
         public int Arms, Disarms;
         public List<RingCommand> Offers { get; } = [];
-        public void Arm() => Arms++;
+        public void Arm(bool newCall = false) => Arms++;
         public void Disarm() => Disarms++;
         public void Offer(RingCommand command) => Offers.Add(command);
         public void Dispose() { }
