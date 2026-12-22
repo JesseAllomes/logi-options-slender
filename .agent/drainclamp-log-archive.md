@@ -120,3 +120,4 @@ resume uses `.agent/drainclamp-state.md` alone. This file is for forensics.
 - 2026-11-11T01:09:27+00:00 c2827754 1.1.53 released (m64 battery badge); SDK 10.0.404 installed per-user (NU1903: ILCompiler 10.0.13 advisory, patched >=10.0.14); config backed up as config.backup-20261111-before-m64.json. Next: user updates, live check plug/unplug + low badge
 - 2026-11-11T02:26:25+00:00 93ab6f4a m65 c2+c3 merged (a3bd3a4, 3d1bcc6): build clean, 2528 tests; releasing
 - 2026-11-11T02:29:38+00:00 4a73fc92 m65 released as 1.1.54; config backed up (config.backup-20261111-before-m65.json); live check open: red pulse at threshold, green on charger, glyphs on screen
+- 2026-11-11T04:28:19+00:00 2854e234 m64+m65 live check passed (user): red pulse at threshold, green on charger, battery glyphs on screen; both done
