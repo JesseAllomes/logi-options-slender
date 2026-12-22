@@ -158,3 +158,20 @@ public sealed class OptionsPlusGuard : IDisposable
         }
     }
 }
+
+/// <summary>The one Options+ notice of a pause: due when the pause begins, held until there is an icon to hang it on, shown once. UI thread only.</summary>
+internal struct PauseNotice
+{
+    private bool _due;
+
+    /// <summary>The pause began (due) or ended (a notice not shown yet is dropped).</summary>
+    public void PausedChanged(bool paused) => _due = paused;
+
+    /// <summary>True once per pause, as soon as there is an icon.</summary>
+    public bool Take(bool iconAdded)
+    {
+        if (!_due || !iconAdded) return false;
+        _due = false;
+        return true;
+    }
+}

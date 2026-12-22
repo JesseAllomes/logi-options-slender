@@ -357,4 +357,58 @@ public class StandDownTests
         await HandledAsync(mouse, first);
         Assert.InRange(Volatile.Read(ref seen), 1, 2); // 2 only when the PC stalls for a second in between
     }
+
+    /// <summary>Connected, nothing diverted: the wheel is native.</summary>
+    private static async Task<(LogiMouse Mouse, FakeDevice Device, FakeTransport Transport)> NativeWheelAsync()
+    {
+        var dev = Device();
+        var t = dev.NewTransport();
+        var f = new FakeFactory();
+        f.Enqueue(t);
+        var mouse = new LogiMouse(f, NoEchoGuard());
+        await mouse.StartAsync(CancellationToken.None);
+        await Wait.UntilAsync(() => mouse.IsConnected);
+        return (mouse, dev, t);
+    }
+
+    [Fact]
+    public async Task A_runtime_wheel_divert_whose_replies_are_lost_is_undone()
+    {
+        var (mouse, dev, t) = await NativeWheelAsync();
+        using var _ = mouse;
+        dev.Handlers[(FakeDevice.Thumb, 2)] = p => p[0] == 1 ? null : p; // applied, but the reply never arrives
+        Assert.False(await mouse.TrySetThumbWheelDivertedAsync(true, CancellationToken.None));
+
+        var writes = await LetGoAsync(mouse, t);
+
+        Assert.Contains(writes, w => IsThumbWrite(w) && w[4] == 0);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_silent_mouse_still_gets_every_undivert(bool dispose)
+    {
+        var (mouse, dev, t) = await NativeWheelAsync();
+        using var _ = mouse;
+        await mouse.SetDivertedControlsAsync([ControlId.Gesture, ControlId.ModeShift], CancellationToken.None);
+        Assert.True(await mouse.TrySetThumbWheelDivertedAsync(true, CancellationToken.None));
+        dev.Handlers[(FakeDevice.Reprog, 3)] = _ => null;
+        dev.Handlers[(FakeDevice.Thumb, 1)] = _ => null;
+        dev.Handlers[(FakeDevice.Thumb, 2)] = _ => null;
+        int before = t.Writes.Count;
+
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        if (dispose) mouse.Dispose();
+        else mouse.StandDown();
+        await Wait.UntilAsync(() => t.Disposed);
+        sw.Stop();
+
+        var writes = t.Writes.Skip(before).ToList();
+        foreach (var cid in new[] { ControlId.Gesture, ControlId.ModeShift })
+            Assert.Contains(writes, w => w[2] == FakeDevice.Reprog && w[3] >> 4 == 3 && w[4] == (byte)(cid >> 8) && w[5] == (byte)cid && (w[6] & 0x01) == 0);
+        Assert.Contains(writes, w => IsThumbWrite(w) && w[4] == 0);
+        var limit = NoEchoGuard().DisposeUndivertBudget + TimeSpan.FromSeconds(1);
+        Assert.True(sw.Elapsed < limit, $"{sw.ElapsedMilliseconds} ms");
+    }
 }

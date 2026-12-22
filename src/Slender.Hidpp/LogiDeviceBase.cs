@@ -185,8 +185,11 @@ public abstract class LogiDeviceBase : IDisposable
     /// <summary>Called after a session ended (device state is gone), outside the state lock.</summary>
     protected virtual void OnSessionEnded() { }
 
-    /// <summary>Best-effort extra undo on dispose, within the budget token.</summary>
-    protected virtual Task UndoOnDisposeAsync(Session s, CancellationToken ct) => Task.CompletedTask;
+    /// <summary>
+    /// Best-effort extra undo on dispose, within the budget token. <paramref name="answers"/> false: the device did not answer an
+    /// undivert, send without waiting.
+    /// </summary>
+    protected virtual Task UndoOnDisposeAsync(Session s, bool answers, CancellationToken ct) => Task.CompletedTask;
 
     public Task StartAsync(CancellationToken ct)
     {
@@ -318,13 +321,25 @@ public abstract class LogiDeviceBase : IDisposable
                 using var budget = new CancellationTokenSource(_options.DisposeUndivertBudget);
                 ushort[] applied;
                 lock (State) applied = [.. _mayBeDiverted];
+                bool answers = true;
                 foreach (var cid in applied)
                 {
                     lock (State) if (_takenByOther.Contains(cid)) continue;
-                    if (await TrySetDivertAsync(s, cid, false, budget.Token).ConfigureAwait(false))
-                        lock (State) _mayBeDiverted.Remove(cid);
+                    if (answers)
+                    {
+                        try
+                        {
+                            using var step = CancellationTokenSource.CreateLinkedTokenSource(budget.Token);
+                            step.CancelAfter(_options.DisposeUndivertBudget / 3);
+                            if (await TrySetDivertAsync(s, cid, false, step.Token).ConfigureAwait(false))
+                                lock (State) _mayBeDiverted.Remove(cid);
+                            continue;
+                        }
+                        catch (OperationCanceledException) { answers = false; } // no answer: send this one again and the rest without waiting
+                    }
+                    await SendUndivertAsync(s, cid, budget.Token).ConfigureAwait(false);
                 }
-                await UndoOnDisposeAsync(s, budget.Token).ConfigureAwait(false);
+                await UndoOnDisposeAsync(s, answers, budget.Token).ConfigureAwait(false);
             }
             catch (Exception ex) { Debug.WriteLine($"{Name} undivert: {ex.Message}"); }
         });
@@ -532,9 +547,7 @@ public abstract class LogiDeviceBase : IDisposable
 
     protected static async Task<bool> TrySetDivertAsync(Session s, ushort cid, bool divert, CancellationToken ct, bool rawXy = false)
     {
-        // Undiverting a raw-XY-capable control also clears raw XY (valid bit set, value 0), so a raw divert can never be left behind.
-        var flags = divert ? (rawXy ? DivertRawXyFlags : DivertFlags)
-            : HidppAllowlist.RawXyControls.Contains(cid) ? UndivertRawXyFlags : UndivertFlags;
+        var flags = divert ? (rawXy ? DivertRawXyFlags : DivertFlags) : UndivertFlagsFor(cid);
         try
         {
             await s.Device.CallAsync(FeatureId.ReprogControlsV4, 3,
@@ -543,6 +556,20 @@ public abstract class LogiDeviceBase : IDisposable
         }
         catch (HidppException) { return false; }
     }
+
+    /// <summary>The undivert write of <see cref="TrySetDivertAsync"/>, without waiting for the answer.</summary>
+    private static async Task SendUndivertAsync(Session s, ushort cid, CancellationToken ct)
+    {
+        try
+        {
+            await s.Device.SendAsync(FeatureId.ReprogControlsV4, 3,
+                new byte[] { (byte)(cid >> 8), (byte)cid, UndivertFlagsFor(cid), 0, 0 }, ct).ConfigureAwait(false);
+        }
+        catch (HidppException) { }
+    }
+
+    // Undiverting a raw-XY-capable control also clears raw XY (valid bit set, value 0), so a raw divert can never be left behind.
+    private static byte UndivertFlagsFor(ushort cid) => HidppAllowlist.RawXyControls.Contains(cid) ? UndivertRawXyFlags : UndivertFlags;
 
     /// <summary>
     /// Diverts one control, with raw XY when wanted and allowed. A failed raw-XY divert falls back to the plain divert so the

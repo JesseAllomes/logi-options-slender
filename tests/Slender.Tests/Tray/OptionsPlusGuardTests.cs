@@ -254,4 +254,25 @@ public sealed class OptionsPlusGuardTests
         Assert.Empty(errors);
         Assert.Equal(["mouse", "keyboard"], ran);
     }
+
+    [Fact]
+    public void The_pause_notice_waits_for_the_icon_and_shows_once_per_pause()
+    {
+        var notice = new PauseNotice();
+        Assert.False(notice.Take(iconAdded: true)); // nothing due
+
+        notice.PausedChanged(true);
+        Assert.False(notice.Take(iconAdded: false));
+        Assert.True(notice.Take(iconAdded: true));
+        Assert.False(notice.Take(iconAdded: true));
+
+        notice.PausedChanged(false);
+        notice.PausedChanged(true);
+        Assert.True(notice.Take(iconAdded: true));
+
+        notice.PausedChanged(false);
+        notice.PausedChanged(true);
+        notice.PausedChanged(false); // gone before there was an icon
+        Assert.False(notice.Take(iconAdded: true));
+    }
 }

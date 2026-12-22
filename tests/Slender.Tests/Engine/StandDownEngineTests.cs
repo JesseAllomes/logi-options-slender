@@ -140,4 +140,27 @@ public class StandDownEngineTests
 
         Assert.Equal([(Keys, true), (Keys, false)], exec.Calls);
     }
+
+    [Fact]
+    public void A_bound_thumb_wheel_passes_through_while_stood_down()
+    {
+        var cfg = SlenderConfig.Default with
+        {
+            Profiles = [new Profile(null, new Dictionary<ushort, ActionSpec> { [SlenderEngine.ThumbWheelBindingId] = new ActionSpec.Keys("VolumeUp|VolumeDown") })],
+        };
+        var hook = new FakeHook();
+        var exec = new FakeExecutor();
+        using var engine = new SlenderEngine(new FakeMouse(), hook, new FakeForeground(), new FakeExcel(), exec, cfg, new ListLog(), new InlineQueue(), () => 0, new FakeHoldTimer());
+        engine.Start();
+        Assert.True(hook.Wheel(120).Handled);
+        Assert.NotEmpty(exec.Calls);
+
+        engine.StandDown();
+        exec.Calls.Clear();
+        Assert.False(hook.Wheel(120).Handled);
+        Assert.Empty(exec.Calls);
+
+        engine.TakeBack();
+        Assert.True(hook.Wheel(120).Handled);
+    }
 }

@@ -68,7 +68,7 @@ public sealed class TrayApplication : IDisposable
     private BatteryEstimate? _mouseEstimate, _keyboardEstimate;
     private string _tip = "Slender";
     private bool _paused;
-    private bool _pausedNoticeDue; // the Options+ balloon, held until there is an icon to hang it on
+    private PauseNotice _pauseNotice;
     private bool _disposed;
     private string _statusText = string.Empty;
     private string _keyboardText = string.Empty;
@@ -1090,7 +1090,7 @@ public sealed class TrayApplication : IDisposable
         if (_guard.Paused != _paused)
         {
             _paused = _guard.Paused;
-            _pausedNoticeDue = _paused;
+            _pauseNotice.PausedChanged(_paused);
             UpdateStatus();
             _status.Changed();
             ShowDueNotice();
@@ -1099,9 +1099,8 @@ public sealed class TrayApplication : IDisposable
 
     private void ShowDueNotice()
     {
-        if (_pausedNoticeDue && _iconAdded)
+        if (_pauseNotice.Take(_iconAdded))
         {
-            _pausedNoticeDue = false;
             ShowBalloon(TrayText.OptionsPlusBalloonTitle, TrayText.OptionsPlusBalloon); // a click on it does nothing
         }
     }
