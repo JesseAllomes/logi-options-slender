@@ -16,22 +16,6 @@ static class Program
     /// <summary>Measurement switch: no HID devices, inert hook. Never used in normal running.</summary>
     public const string NoDevicesArgument = "--no-devices";
 
-    private static bool IsOptionsPlusRunning()
-    {
-        Process[] found = Process.GetProcessesByName(StatusPublisher.OptionsPlusProcess);
-        try
-        {
-            return found.Length > 0;
-        }
-        finally
-        {
-            foreach (Process p in found)
-            {
-                p.Dispose();
-            }
-        }
-    }
-
     [STAThread]
     static int Main(string[] args)
     {
@@ -143,12 +127,19 @@ static class Program
         keyboard.LogSink = log.Info;
         using var keys = new KeyboardRouter(keyboard, foreground, executor, config, log);
 
-        // Options+ and Slender must never both own HID++ diverts (docs/switch-over.md): the engines wait for it to go.
-        var guard = new OptionsPlusGuard(IsOptionsPlusRunning, () =>
+        // Options+ and Slender must never both own HID++ diverts (docs/switch-over.md): the engines wait for it to go, and let go
+        // when it comes back. One failing must not leave the other holding on, so each call is guarded on its own.
+        void Each(Action mouseSide, Action keyboardSide)
         {
-            engine.Start();
-            keys.Start();
-        });
+            try { mouseSide(); }
+            catch (Exception e) { log.Error("Options+ guard: mouse", e); }
+            keyboardSide();
+        }
+        var guard = new OptionsPlusGuard(() => OptionsPlusProbe.IsRunning(),
+            startEngines: () => Each(engine.Start, keys.Start),
+            standDown: () => Each(engine.StandDown, keys.StandDown),
+            takeBack: () => Each(engine.TakeBack, keys.TakeBack),
+            onError: e => log.Error("Options+ guard failed", e));
 
         var watchdog = new MemoryWatchdog(MemoryWatchdog.ReadCurrentPrivateBytes, log.Info);
         using var app = new TrayApplication(store, mouse, startup, foreground: foreground, log: log, keyboard: keyboard, guard: guard,

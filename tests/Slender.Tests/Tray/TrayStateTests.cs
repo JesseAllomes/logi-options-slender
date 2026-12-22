@@ -48,40 +48,6 @@ public sealed class TrayStateTests
         Assert.True(written.Single().OptionsPlusRunning);
     }
 
-    [Fact]
-    public void Guard_pauses_while_options_plus_runs_then_starts_engines_once()
-    {
-        bool running = true;
-        int starts = 0;
-        var guard = new OptionsPlusGuard(() => running, () => starts++);
-
-        Assert.True(guard.Evaluate());
-        Assert.True(guard.Evaluate());
-        Assert.True(guard.Paused);
-        Assert.Equal(0, starts);
-
-        running = false;
-        Assert.False(guard.Evaluate());
-        Assert.False(guard.Paused);
-        Assert.True(guard.Started);
-        Assert.Equal(1, starts);
-
-        // Options+ coming back later does not stop or restart the engines.
-        running = true;
-        Assert.False(guard.Evaluate());
-        Assert.Equal(1, starts);
-    }
-
-    [Fact]
-    public void Guard_starts_immediately_when_options_plus_absent()
-    {
-        int starts = 0;
-        var guard = new OptionsPlusGuard(() => false, () => starts++);
-
-        Assert.False(guard.Evaluate());
-        Assert.Equal(1, starts);
-    }
-
     [Theory]
     [InlineData(false, null, false, "ERGO K860 — not connected")]
     [InlineData(true, null, false, "ERGO K860 — connected")]

@@ -7,6 +7,22 @@ public static class TrayText
 {
     public const string Paused = "Paused — Logi Options+ is running";
 
+    public const string OptionsPlusBalloonTitle = "Slender is paused";
+
+    /// <summary>Windows cuts a balloon at 255 characters. "Squash Options+" is the button on Settings' General page.</summary>
+    public const string OptionsPlusBalloon = "Logi Options+ is running, so Slender has let go of your mouse and keyboard. "
+        + "It takes them back by itself when you close it. If it keeps running, use Squash Options+ in Slender Settings, General.";
+
+    /// <summary>The log line for one change of the Options+ guard.</summary>
+    public static string GuardLog(GuardChange change) => change switch
+    {
+        GuardChange.HeldAtStart => "Options+ is running: waiting before taking the mouse and keyboard",
+        GuardChange.Started => "Options+ is not running: taking the mouse and keyboard",
+        GuardChange.LetGo => "Options+ started: let go of the mouse and keyboard",
+        GuardChange.TookBack => "Options+ has gone: taking the mouse and keyboard back",
+        _ => string.Empty,
+    };
+
     /// <summary>The headset submenu's detail line from the base's report: battery and charging, docked, out of range. Null when the base has said none of it.</summary>
     public static string? Headset(Slender.Engine.HeadsetState? h)
     {

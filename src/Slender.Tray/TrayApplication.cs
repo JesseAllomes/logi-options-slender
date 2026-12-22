@@ -68,6 +68,7 @@ public sealed class TrayApplication : IDisposable
     private BatteryEstimate? _mouseEstimate, _keyboardEstimate;
     private string _tip = "Slender";
     private bool _paused;
+    private bool _pausedNoticeDue; // the Options+ balloon, held until there is an icon to hang it on
     private bool _disposed;
     private string _statusText = string.Empty;
     private string _keyboardText = string.Empty;
@@ -205,6 +206,11 @@ public sealed class TrayApplication : IDisposable
         EvaluateGuard();
         _status.PublishNow();
         AddIcon();
+        ShowDueNotice();
+        if (_guard is not null)
+        {
+            StartTimer(TimerGuard, GuardIntervalMs); // for the life of the tray: Options+ can start at any time
+        }
         if (_watchdog is not null)
         {
             Win32.SetTimer(_hwnd, TimerWatchdog, (uint)MemoryWatchdog.Interval.TotalMilliseconds, 0);
@@ -356,6 +362,7 @@ public sealed class TrayApplication : IDisposable
             _keyboard.BatteryChanged -= OnKeyboardBatteryChanged;
         }
 
+        _guard?.Dispose();
         _watcher?.Dispose();
 
         // Leave an honest last status behind: the tray is gone, so nothing is connected through it.
@@ -559,6 +566,7 @@ public sealed class TrayApplication : IDisposable
             _iconAdded = false; // Explorer restarted: the icon is gone
             RefreshBadge();
             AddIcon();
+            ShowDueNotice();
             return true;
         }
 
@@ -1062,7 +1070,7 @@ public sealed class TrayApplication : IDisposable
         }
     }
 
-    /// <summary>Probes Options+; starts the engines once it is gone. The 30 s timer runs only while paused.</summary>
+    /// <summary>Probes Options+ and follows it: the guard starts, stops or restarts the engines; the tray shows it.</summary>
     private void EvaluateGuard()
     {
         if (_guard is null || _disposed)
@@ -1070,21 +1078,28 @@ public sealed class TrayApplication : IDisposable
             return;
         }
 
-        bool paused = _guard.Evaluate();
-        if (paused)
+        GuardChange change = _guard.Evaluate();
+        if (change != GuardChange.None)
         {
-            StartTimer(TimerGuard, GuardIntervalMs);
-        }
-        else
-        {
-            StopTimer(TimerGuard);
+            _log.Info(TrayText.GuardLog(change));
         }
 
-        if (paused != _paused)
+        if (_guard.Paused != _paused)
         {
-            _paused = paused;
+            _paused = _guard.Paused;
+            _pausedNoticeDue = _paused;
             UpdateStatus();
             _status.Changed();
+            ShowDueNotice();
+        }
+    }
+
+    private void ShowDueNotice()
+    {
+        if (_pausedNoticeDue && _iconAdded)
+        {
+            _pausedNoticeDue = false;
+            ShowBalloon(TrayText.OptionsPlusBalloonTitle, TrayText.OptionsPlusBalloon); // a click on it does nothing
         }
     }
 
