@@ -1,0 +1,471 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; font-src data:">
+<title>Slender: the wire (prototype)</title>
+<!-- UNFINISHED DRAFT, NEVER RUN. Work stopped before the first test; the redesign comes after every other milestone.
+     To try it, replace the @@ASSETS@@ mark at the end with JSON holding data URIs: img_mouse, img_keyboard, img_headset, img_base, img_icon,
+     font_archivo, font_mono, font_sora (scaled copies of the files in src/Slender.Settings/Assets).
+     Aim: one file, no network, made-up data.
+     Fonts are subsets of Archivo, JetBrains Mono and Sora, SIL Open Font License 1.1 (licences in src/Slender.Settings/Assets/Fonts). -->
+<style>
+:root{--ease:cubic-bezier(.2,.8,.2,1);--ui:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;--head:"Archivo Expanded",var(--ui);--mono:"JetBrains Mono",Consolas,monospace;--brand:"Sora",var(--ui)}
+[data-theme=dark]{color-scheme:dark;--back:#14171A;--paper:#1B1F23;--paper2:#22282D;--paper3:#2A3137;--rule:#343C43;--ink:#ECEFF1;--muted:#9AA3AA;--mark:#D9925F;--mark-hi:#E3A272;--on-mark:#1B1F23;--soft:rgba(217,146,95,.16);--idle:#4A545C;--live:#6CCB9A;--warn:#E3B04B;--danger:#EC7C6F;--focus:#F2B38A;--shade:rgba(0,0,0,.45)}
+[data-theme=light]{color-scheme:light;--back:#D5DADD;--paper:#EDF0F1;--paper2:#F7F8F9;--paper3:#FFFFFF;--rule:#CBD2D6;--ink:#1B1F23;--muted:#56616A;--mark:#9C5524;--mark-hi:#854619;--on-mark:#FFFFFF;--soft:rgba(156,85,36,.12);--idle:#A3ADB3;--live:#17714A;--warn:#7F5700;--danger:#B3372A;--focus:#9C5524;--shade:rgba(27,31,35,.18)}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--back);color:var(--ink);font:14px/1.4 var(--ui);display:grid;grid-template-rows:1fr auto;min-width:1150px;min-height:690px;overflow:auto}
+button,input{font:inherit;color:inherit}
+button{background:none;border:0;padding:0;cursor:pointer;text-align:left}
+button:disabled{cursor:default}
+:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+
+/* window */
+#win{position:relative;margin:8px 8px 0;background:var(--paper);border:1px solid var(--rule);border-radius:8px;overflow:hidden;display:grid;grid-template:38px minmax(0,1fr)/96px minmax(0,1fr) 344px;min-height:0}
+#bar{grid-column:1/-1;display:flex;align-items:center;gap:9px;padding:0 14px}
+#bar img{width:18px;height:18px}
+#bar b{font:600 13px var(--brand)}
+#tray{margin-left:auto;font-size:12px;color:var(--muted);display:flex;gap:7px;align-items:center}
+#tray i{width:8px;height:8px;border-radius:50%;background:var(--live)}
+#tray.off i{background:none;border:2px solid var(--warn)}
+#wires{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:1;overflow:visible}
+
+/* shelf */
+#shelf{display:flex;flex-direction:column;gap:4px;padding:6px 8px;z-index:2}
+.dev{position:relative;height:92px;border-radius:7px;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:2px;padding:6px 2px 6px;font-size:11.5px;color:var(--muted);overflow:hidden}
+.dev .pic{height:50px;width:70px;display:grid;place-items:center;transition:transform .16s var(--ease)}
+.dev img{max-height:50px;max-width:66px;display:block}
+.dev svg{width:30px;height:30px;stroke:currentColor;fill:none;stroke-width:1.6}
+.dev:hover .pic{transform:scale(1.25)}
+.dev::before{content:"";position:absolute;inset:0;background:var(--live);opacity:.13;transform:scaleY(var(--charge,0));transform-origin:bottom;transition:transform .5s var(--ease)}
+.dev>*{position:relative}
+.dev[aria-current=true]{background:var(--paper3);color:var(--ink);box-shadow:inset 2px 0 var(--mark)}
+.dev.asleep .pic{opacity:.45}
+.dev small{font:500 10.5px var(--mono);color:var(--muted)}
+
+/* stage */
+#stage{display:grid;grid-template-rows:auto auto minmax(0,1fr);min-width:0;min-height:0;z-index:2;position:relative}
+#apps{display:flex;gap:4px;padding:4px 20px 0;height:38px}
+.app{padding:0 14px;height:32px;border-radius:6px;color:var(--muted);font-size:13px}
+.app:hover{color:var(--ink);background:var(--paper2)}
+.app[aria-pressed=true]{background:var(--paper3);color:var(--ink);box-shadow:inset 0 -2px var(--mark)}
+#say{font:800 21px/1.3 var(--head);margin:0;padding:12px 20px 6px;min-height:72px;max-width:720px;text-wrap:balance}
+#say em{font-style:normal;color:var(--mark)}
+#canvas{position:relative;display:grid;grid-template-columns:minmax(0,1fr) 262px;column-gap:40px;padding:0 42px 14px 20px;min-height:0;perspective:900px}
+#cell{position:relative;min-width:0;min-height:0}
+#photo{position:absolute}
+#photo img{width:100%;height:100%;display:block;filter:drop-shadow(0 10px 18px var(--shade))}
+#fresh{position:absolute;left:0;bottom:0;font-size:12px;color:var(--muted)}
+.dot{position:absolute;width:26px;height:26px;margin:-13px 0 0 -13px;display:grid;place-items:center;border-radius:50%}
+.dot i{width:11px;height:11px;border-radius:50%;background:var(--paper);border:2.5px solid var(--mark);transition:transform .14s var(--ease)}
+.dot:hover i,.dot.hot i{transform:scale(1.25)}
+.dot.on i{background:var(--mark);transform:scale(1.35)}
+.small .dot{width:22px;height:22px;margin:-11px 0 0 -11px}.small .dot i{width:8px;height:8px;border-width:2px}
+#chips{align-self:center;display:flex;flex-direction:column;gap:8px}
+.chip{height:36px;border-radius:6px;background:var(--paper2);border:1px solid var(--rule);padding:0 11px;display:flex;align-items:center;gap:10px;width:100%;font-size:13px;backface-visibility:hidden}
+.chip .n{color:var(--muted);white-space:nowrap}
+.chip .a{margin-left:auto;font-weight:600;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chip.own .a::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--mark);margin-right:7px;vertical-align:2px}
+.chip.sub{width:calc(100% - 22px);margin-left:22px;height:32px}
+.chip:hover,.chip.hot{border-color:var(--mark)}
+.chip[aria-pressed=true]{background:var(--paper3);border-color:var(--mark);box-shadow:0 0 0 1px var(--mark)}
+.small #chips{gap:4px}.small .chip{height:28px;font-size:12.5px}
+.still{outline:2px solid var(--mark)!important;outline-offset:2px}
+
+/* wires */
+.lead{fill:none;stroke:var(--idle);stroke-width:1.2}
+.lead.hot{stroke:var(--mark)}
+.main{fill:none;stroke:var(--mark);stroke-width:2.4;stroke-linecap:round}
+.main.wait{stroke-dasharray:7 7;stroke:var(--warn)}
+.main.live{stroke:var(--live)}
+.main.broken{stroke:var(--danger)}
+.pulse{fill:none;stroke:var(--mark-hi);stroke-width:6;stroke-linecap:round;visibility:hidden}
+
+/* panel */
+#panel{border-left:1px solid var(--rule);background:var(--paper2);display:flex;flex-direction:column;min-height:0;z-index:2}
+#end{margin:8px 14px 10px;padding:12px 14px;border-radius:7px;background:var(--paper3);border:1px solid var(--rule);min-height:104px;position:relative}
+#end[data-s=live]{border-color:var(--live)}#end[data-s=fail]{border-color:var(--danger)}#end[data-s=asleep],#end[data-s=off],#end[data-s=slow]{border-color:var(--warn)}#end[data-s=saving]{border-color:var(--mark)}
+#end h2{font:800 16px/1.25 var(--head);margin:0 0 5px;padding-right:58px;overflow-wrap:anywhere}
+#end p{margin:0;font-size:13px;display:flex;gap:7px;align-items:flex-start;min-height:20px}
+#end p svg{flex:none;width:16px;height:16px;margin-top:1px;fill:none;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;stroke:currentColor}
+[data-s=live] p{color:var(--live)}[data-s=fail] p{color:var(--danger)}[data-s=asleep] p,[data-s=off] p,[data-s=slow] p{color:var(--warn)}[data-s=saving] p{color:var(--mark)}[data-s=none] p{color:var(--muted)}
+#undo{position:absolute;right:10px;top:10px;font-size:12.5px;padding:4px 9px;border-radius:5px;background:var(--paper2);border:1px solid var(--rule)}
+#undo:hover{border-color:var(--mark)}
+.act{margin-top:8px;padding:6px 13px;border-radius:5px;background:var(--mark);color:var(--on-mark);font-weight:600;font-size:13px}
+.act:hover{background:var(--mark-hi)}
+.quiet{margin-top:8px;margin-left:6px;padding:6px 13px;border-radius:5px;border:1px solid var(--rule);font-size:13px}
+#pick{display:flex;flex-direction:column;min-height:0;flex:1}
+#find{margin:0 14px;height:36px;border-radius:6px;border:1px solid var(--rule);background:var(--paper);padding:0 11px;width:calc(100% - 28px)}
+#find::placeholder{color:var(--muted)}
+#rec{margin:8px 14px 4px;height:36px;border-radius:6px;border:1px dashed var(--idle);padding:0 11px;font-size:13px;display:flex;align-items:center;gap:8px}
+#rec:hover{border-color:var(--mark)}
+#rec.on{border:2px dashed var(--mark);background:var(--soft);height:58px;justify-content:center;font:500 14px var(--mono)}
+#list{overflow:auto;flex:1;min-height:0;padding:0 8px 10px;scrollbar-width:thin}
+#list h3{font-size:12px;font-weight:600;color:var(--muted);margin:10px 8px 3px}
+.opt{display:flex;width:100%;align-items:center;gap:8px;height:31px;padding:0 8px;border-radius:5px;font-size:13.5px}
+.opt kbd{margin-left:auto;font:500 11px var(--mono);color:var(--muted)}
+.opt:hover,.opt.cur{background:var(--paper3)}
+.opt.cur{box-shadow:inset 2px 0 var(--mark)}
+.opt[aria-selected=true]{color:var(--live);font-weight:600}
+.opt svg{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
+.none{padding:12px 16px;color:var(--muted);font-size:13px}
+.help{margin:2px 16px 10px;color:var(--muted);font-size:13px}
+.notches{display:grid;grid-template-columns:repeat(16,1fr);gap:3px;margin:4px 16px;height:64px;align-items:end}
+.notches button{height:100%;display:flex;align-items:flex-end;border-radius:3px}
+.notches i{display:block;width:100%;height:var(--h);background:var(--idle);border-radius:3px;transition:background-color .12s}
+.notches .lit i{background:var(--mark)}.notches button:hover i{background:var(--mark-hi)}
+.scale{display:flex;justify-content:space-between;margin:2px 16px;font:500 11px var(--mono);color:var(--muted)}
+.fly{position:absolute;left:0;top:0;z-index:5;pointer-events:none;background:var(--mark);color:var(--on-mark);font-weight:600;font-size:13px;padding:6px 12px;border-radius:6px;white-space:nowrap}
+
+/* calls */
+#calls{position:absolute;inset:0 42px 14px 20px;display:grid;grid-template-columns:118px minmax(0,1fr);column-gap:54px;align-items:center}
+#ring{height:118px;border-radius:50%;border:2.5px solid var(--mark);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-weight:600;font-size:13px;background:var(--paper)}
+#ring svg{width:34px;height:34px;fill:none;stroke:var(--mark);stroke-width:1.7}
+#rows{display:grid;gap:14px}
+.row{background:var(--paper2);border:1px solid var(--rule);border-radius:7px;padding:10px 14px 12px}
+.row h3{margin:0 0 7px;font-size:13px;font-weight:600;color:var(--muted)}
+.seg{display:flex;gap:5px;flex-wrap:wrap}
+.seg button{padding:6px 12px;border-radius:5px;font-size:13px;border:1px solid var(--rule);background:var(--paper)}
+.seg button:hover{border-color:var(--mark)}
+.seg [aria-checked=true]{background:var(--mark);border-color:var(--mark);color:var(--on-mark);font-weight:600}
+#mini{position:relative;height:270px;aspect-ratio:440/681;margin:6px auto 0}
+#mini img{width:100%;height:100%}
+.tag{position:absolute;font-size:12px;font-weight:600;padding:3px 9px;border-radius:5px;transform:translate(12px,-50%);white-space:nowrap}
+.tag::before{content:"";position:absolute;left:-17px;top:50%;width:10px;height:10px;margin-top:-5px;border-radius:50%;background:inherit}
+.tag.yes{background:var(--live);color:var(--paper)}.tag.no{background:var(--danger);color:var(--paper)}
+[data-theme=light] .tag{color:#fff}
+
+/* loader */
+#load{position:absolute;inset:0;z-index:4;background:var(--paper);display:grid;place-content:center;gap:12px;width:100%}
+#load[hidden]{display:none}
+#load .track{width:360px;height:4px;border-radius:2px;background:var(--rule);overflow:hidden}
+#load .track i{display:block;height:100%;background:var(--mark);transform-origin:left;transform:scaleX(0);transition:transform .22s var(--ease)}
+#load div:last-child{display:flex;justify-content:space-between;font-size:13px}
+#load span:last-child{font:500 12px var(--mono);color:var(--muted)}
+
+/* review bar, not part of the app */
+#lab{display:flex;align-items:center;gap:12px;padding:8px 16px 9px;font-size:12.5px;white-space:nowrap}
+#lab .g{display:flex;gap:2px;align-items:center}
+#lab .g>span{color:var(--muted);margin-right:5px}
+#lab button{padding:5px 9px;border-radius:5px;border:1px solid transparent}
+#lab button:hover:not(:disabled){background:var(--paper2)}
+#lab [aria-checked=true]{background:var(--paper3);border-color:var(--idle)}
+#press{background:var(--paper3);border-color:var(--idle)!important}
+#press:disabled{opacity:.5}
+#count{margin-left:auto;font:500 12px var(--mono)}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+.calm *{transition:none!important}
+</style>
+</head>
+<body>
+<main id="win" aria-label="Slender settings, prototype">
+  <header id="bar"><img alt="" data-img="icon"><b>Slender</b><span id="tray" role="status"><i></i><span></span></span></header>
+  <svg id="wires" aria-hidden="true"></svg>
+  <nav id="shelf" aria-label="Devices"></nav>
+  <section id="stage">
+    <div id="apps" role="group" aria-label="App"></div>
+    <h1 id="say" aria-live="polite"></h1>
+    <div id="canvas"></div>
+    <div id="load" hidden role="status"><div class="track"><i></i></div><div><span></span><span></span></div></div>
+  </section>
+  <aside id="panel" aria-label="Action"><div id="end" role="status"></div><div id="pick"></div></aside>
+</main>
+<footer id="lab" aria-label="Prototype controls, not part of the app">
+  <div class="g" role="radiogroup" aria-label="Pretend that" id="modes"><span>Pretend that</span></div>
+  <button id="press" disabled>Press the real button</button>
+  <div class="g" role="radiogroup" aria-label="Motion" id="motions"><span>Motion</span></div>
+  <div class="g" role="radiogroup" aria-label="Theme" id="themes"><span>Theme</span></div>
+  <span id="count">Made-up data</span>
+</footer>
+<script>
+"use strict";
+addEventListener("DOMContentLoaded",()=>{
+const A=JSON.parse(document.getElementById("assets").textContent),$=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+for(const [f,k,w] of [["Archivo Expanded","archivo","800"],["JetBrains Mono","mono","500"],["Sora","sora","600"]]){const x=new FontFace(f,`url(${A["font_"+k]})`,{weight:w});document.fonts.add(x);x.load().then(()=>wire())}
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+const TICK='<svg viewBox="0 0 16 16"><path d="M3 8.5l3.4 3.4L13 4.8"/></svg>',DOTS='<svg viewBox="0 0 16 16"><path d="M2 8h12M10 4l4 4-4 4"/></svg>',PAUSE='<svg viewBox="0 0 16 16"><path d="M8 4v4.4l2.6 1.8"/><circle cx="8" cy="8" r="6.4"/></svg>',CROSS='<svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg>',PHONE='<svg viewBox="0 0 24 24"><path d="M6 3h4l1.6 5-2.4 1.6a12 12 0 0 0 5.200 5.200L16 12.400 21 14v4a3 3 0 0 1-3 3A15 15 0 0 1 3 6a3 3 0 0 1 3-3z"/></svg>';
+
+/* ---------- made-up data ---------- */
+// id: [name, keys, words for the sentence, group]
+const ACT={none:["Nothing","","does nothing","Slender"],ring:["Show Actions Ring","","shows the Actions Ring","Slender"],normal:["Normal","","does its normal job","Slender"],
+back:["Back","Alt+Left","goes back","Browse"],fwd:["Forward","Alt+Right","goes forward","Browse"],nexttab:["Next tab","Ctrl+Tab","opens the next tab","Browse"],prevtab:["Previous tab","Ctrl+Shift+Tab","opens the previous tab","Browse"],newtab:["New tab","Ctrl+T","opens a new tab","Browse"],closetab:["Close tab","Ctrl+W","closes the tab","Browse"],reopen:["Reopen closed tab","Ctrl+Shift+T","reopens the last closed tab","Browse"],
+copy:["Copy","Ctrl+C","copies","Edit"],paste:["Paste","Ctrl+V","pastes","Edit"],undo:["Undo","Ctrl+Z","undoes the last step","Edit"],redo:["Redo","Ctrl+Y","redoes the last step","Edit"],save:["Save","Ctrl+S","saves the file","Edit"],
+task:["Task view","Win+Tab","opens Task view","Windows"],desk:["Show desktop","Win+D","shows the desktop","Windows"],swap:["Switch apps","Alt+Tab","switches apps","Windows"],snip:["Snip & copy","Win+Shift+S","takes a snip","Windows"],find:["Search","Win+S","opens Search","Windows"],lock:["Lock","Win+L","locks the PC","Windows"],calc:["Calculator","","opens Calculator","Windows"],mid:["Middle click","","middle-clicks","Windows"],
+play:["Play / pause","","plays or pauses","Sound and light"],next:["Next track","","skips to the next track","Sound and light"],prev:["Previous track","","goes back a track","Sound and light"],mute:["Mute","","mutes the sound","Sound and light"],vup:["Volume up","","turns the sound up","Sound and light"],vdown:["Volume down","","turns the sound down","Sound and light"],bup:["Brightness up","","brightens the screen","Sound and light"],bdown:["Brightness down","","dims the screen","Sound and light"],
+nsheet:["Next sheet","Ctrl+PageDown","opens the next sheet","Excel"],psheet:["Previous sheet","Ctrl+PageUp","opens the previous sheet","Excel"],sum:["AutoSum","Alt+=","adds up the cells above","Excel"],row:["Insert row","Ctrl+Shift+=","inserts a row","Excel"],filter:["Filter on or off","Ctrl+Shift+L","switches the filter","Excel"]};
+const PAIR={hscroll:["Scroll sideways","","scrolls sideways","Two-way"],pvol:["Volume up / down","","changes the volume","Two-way"],ptrack:["Next / previous track","","changes the track","Two-way"],pzoom:["Zoom in / out","","zooms in and out","Two-way"],ptab:["Next / previous tab","","moves between tabs","Two-way"]};
+const m=(id,name,x,y,def,o={})=>({id,name,x,y,def,kind:"action",...o}),v=(id,name,x,y,def,vals,o={})=>({id,name,x,y,def,vals,kind:"choice",...o});
+const DEV={
+mouse:{name:"MX Master 4",short:"Mouse",you:"your mouse",img:"mouse",ar:440/681,charge:.62,age:"62%, 4 min ago",pct:"62%",parts:[m("mid","Middle click",74.6,19,"mid"),m("ges","Gesture button",38.9,36.1,"task"),m("gup","Swipe up",38.9,36.1,"desk",{sub:1}),m("gdn","Swipe down",38.9,36.1,"snip",{sub:1}),m("glt","Swipe left",38.9,36.1,"none",{sub:1}),m("grt","Swipe right",38.9,36.1,"none",{sub:1}),m("mode","Mode shift",79.5,39.5,"play"),m("fwd","Forward",42.7,47,"fwd"),m("sense","Sense Panel",31,48.9,"ring"),m("thumb","Thumb wheel",56.3,56.4,"hscroll",{pair:1}),m("back","Back",47.4,60,"back")]},
+keyboard:{name:"ERGO K860",short:"Keyboard",you:"your keyboard",img:"keyboard",ar:1040/577,charge:.9,age:"90%, 4 min ago",pct:"90%",small:1,parts:[["bdown","Brightness down",9.2,7.2],["bup","Brightness up",13.1,7.6],["task","Task view",17,8.3],["swap","Switch apps",20.9,9.2],["desk","Show desktop",24.7,10.3],["find","Search",29,11.7],["prev","Previous track",36,11.7],["play","Play / pause",41.2,10.4],["next","Next track",45.2,9.6],["mute","Mute",49.4,8.8],["vdown","Volume down",53.4,8.2],["vup","Volume up",57.5,7.6],["snip","Screen capture",65.4,7.5],["calc","Calculator",84.4,7.9],["find2","Look up",92.5,7.9,"find"],["lock","Lock",96.5,7.9]].map(k=>m("k_"+k[0],k[1],k[2],k[3],k[4]||k[0]))},
+headset:{name:"WH64 headset",short:"Headset",you:"your headset",img:"headset",ar:420/528,charge:.88,age:"88% and charging, just now",pct:"88%",noapps:1,charging:1,parts:[m("teams","Teams button",23.3,68.7,"normal",{help:"Normal leaves the button to your phone app."}),v("sleep","Sleep when idle",10.8,74.4,"30 min",["Never","15 min","30 min","1 hour","2 hours"]),v("busy","Busylight during calls",17.8,84.3,"On",["Off","On"]),v("msync","Mute syncs Windows microphone",35.1,88.1,"Off",["Off","On"],{chip:"Mute sync",help:"The mute button mutes the Windows microphone too."})]},
+base:{name:"WH64 base",short:"Base",you:"the headset base",img:"base",ar:440/469,charge:0,age:"On mains power",pct:"Mains",noapps:1,parts:[v("second","When a second call comes in",73.6,65.8,"Stay on this call",["Stay on this call","Switch to the new call"],{chip:"Second call"}),v("plat","Softphone platform",86.3,70.9,"UC",["UC","Teams"],{chip:"Platform",ask:"This restarts the headset base. Any call on it will drop."}),v("pcvol","Ring volume: PC calls",77.8,76.6,8,0,{kind:"range",chip:"PC ring volume"}),v("dvol","Ring volume: desk phone calls",69,82.7,8,0,{kind:"range",chip:"Desk ring volume"})]}};
+const APPS=[["all","All apps"],["edge","Edge"],["excel","Excel"]];
+const CALL=[["src","Listen for",["The headset base","3CX in Edge","Either"]],["snd","Play a sound",["None","Marimba","Bell","Chime"]],["yes","Answer with",["Forward","Back","Gesture button"]],["no","Reject with",["Forward","Back","Gesture button"]]];
+const SPOT={Forward:[42.7,47],Back:[47.4,60],"Gesture button":[38.9,36.1]};
+
+/* ---------- state ---------- */
+const S={dev:null,app:"all",sel:null,mode:"ok",rev:0,cfg:{"mouse|edge|ges":"newtab","mouse|edge|thumb":"ptab","mouse|excel|fwd":"nsheet","mouse|excel|back":"psheet","mouse|excel|mode":"sum","call|src":"Either","call|snd":"Marimba","call|yes":"Forward","call|no":"Back"},st:{},hist:[],used:["nexttab","copy","snip"],clicks:0,trayOn:true,rec:null,cur:0,motion:"full",ready:false};
+const mq=matchMedia("(prefers-reduced-motion:reduce)");S.motion=mq.matches?"calm":"full";
+const part=()=>S.dev&&S.dev!=="call"?DEV[S.dev].parts.find(p=>p.id===S.sel):null;
+const app=()=>DEV[S.dev]?.noapps?"all":S.app;
+const keyOf=(p,a=app())=>`${S.dev}|${a}|${p.id}`;
+const val=(p,a=app())=>S.cfg[keyOf(p,a)]??S.cfg[keyOf(p,"all")]??p.def;
+const info=id=>ACT[id]||PAIR[id]||[id.replace(/^keys:/,""),id.replace(/^keys:/,""),"presses "+id.replace(/^keys:/,""),"Shortcut"];
+const show=(p,x)=>p.kind==="action"?info(x)[0]:String(x);
+const curKey=()=>S.dev==="call"?"call":part()&&keyOf(part());
+const stat=k=>S.st[k]||{s:"live",rev:0};
+const you=()=>S.dev==="call"?"your mouse and headset":DEV[S.dev].you;
+
+/* ---------- motion: every animation goes through play(), runs once, and honours reduced motion ---------- */
+const calm=()=>S.motion==="calm";
+const live=new Set();
+function play(el,kf,o){if(calm()||!el||document.hidden)return Promise.resolve();const a=el.animate(kf,{easing:"cubic-bezier(.2,.8,.2,1)",fill:"backwards",...o});live.add(a);return a.finished.catch(()=>{}).finally(()=>live.delete(a))}
+const settle=()=>live.forEach(a=>a.finish());
+document.addEventListener("visibilitychange",()=>document.hidden&&settle());
+function mark(el){if(!calm()||!el)return;el.classList.add("still");setTimeout(()=>el.classList.remove("still"),1200)}
+
+/* ---------- wires ---------- */
+const NS="http://www.w3.org/2000/svg",W=$("#wires"),win=$("#win");
+const box=el=>{const a=el.getBoundingClientRect(),b=win.getBoundingClientRect();return{l:a.left-b.left-1,r:a.right-b.left-1,x:(a.left+a.right)/2-b.left-1,y:(a.top+a.bottom)/2-b.top-1}};
+const curve=(x1,y1,x2,y2)=>{const d=Math.max(18,Math.abs(x2-x1)*.45);return`C${x1+d} ${y1} ${x2-d} ${y2} ${x2} ${y2}`};
+function path(cls,d){const p=document.createElementNS(NS,"path");p.setAttribute("class",cls);p.setAttribute("d",d);W.append(p);return p}
+function wire(){
+  W.replaceChildren();const e=$("#end");if(!e.offsetWidth)return;const end=box(e);
+  if(S.dev==="call"&&$("#ring")){const r=box($("#ring"));$$(".row").forEach(x=>{const b=box(x);path("lead hot",`M${r.r} ${r.y}${curve(r.r,r.y,b.l,b.y)}`);path("main "+cls(),`M${b.r} ${b.y}${curve(b.r,b.y,end.l,end.y)}`).dataset.row=x.dataset.row});path("pulse","M0 0");return}
+  if(!S.dev||!$("#photo"))return;
+  for(const c of $$(".chip")){const id=c.dataset.id,d=$(`.dot[data-id="${id}"]`);if(!d||id===S.sel)continue;const a=box(d),b=box(c);path("lead",`M${a.x} ${a.y}${curve(a.x,a.y,b.l,b.y)}`).dataset.id=id}
+  const p=part();if(!p)return;const d=$(`.dot[data-id="${p.sub?"ges":p.id}"]`),c=$(`.chip[data-id="${p.id}"]`);if(!d||!c)return;
+  const a=box(d),b=box(c),D=`M${a.x} ${a.y}${curve(a.x,a.y,b.l,b.y)}L${b.r} ${b.y}${curve(b.r,b.y,end.l,end.y)}`;
+  const w=path("main "+cls(),D);if(cls()==="broken"){w.setAttribute("pathLength","100");w.setAttribute("stroke-dasharray","88 7 5 100")}
+  path("pulse",D);
+}
+const cls=()=>{const k=curKey();const s=stat(k).s;return s==="live"?"live":s==="fail"?"broken":s==="saving"?"":"wait"};
+const drawIn=(p,ms,delay=0)=>{if(!p||calm())return;p.setAttribute("pathLength","1");p.style.strokeDasharray="1 1";return play(p,[{strokeDashoffset:1},{strokeDashoffset:0}],{duration:ms,delay}).then(()=>{p.style.strokeDasharray="";if(!p.classList.contains("broken"))p.removeAttribute("pathLength")})};
+async function pulse(from,to,ms,d){const p=$("#wires .pulse");if(!p||calm())return;if(d)p.setAttribute("d",d);p.setAttribute("pathLength","1000");p.style.strokeDasharray="70 3000";p.style.visibility="visible";const o=x=>70-x*1000;p.style.strokeDashoffset=o(to);await play(p,[{strokeDashoffset:o(from)},{strokeDashoffset:o(to)}],{duration:ms,easing:"cubic-bezier(.45,.05,.4,1)"});if(to>=1&&p.isConnected)p.style.visibility="hidden"}
+
+/* ---------- drawing the screen ---------- */
+function shelf(){
+  $("#shelf").innerHTML=Object.entries(DEV).map(([k,d])=>`<button class="dev${S.mode==="asleep"&&k!=="base"?" asleep":""}" data-dev="${k}" aria-current="${S.dev===k}" style="--charge:${d.charge}" title="${d.name}, ${d.age}"><span class="pic"><img alt="" src="${A["img_"+d.img]}"></span><span>${d.short}</span><small>${d.pct}</small></button>`).join("")+`<button class="dev" data-dev="call" aria-current="${S.dev==="call"}"><span class="pic">${PHONE}</span><span>Calls</span><small>&nbsp;</small></button>`;
+}
+function trayLine(){$("#tray").className=S.trayOn?"":"off";$("#tray span").textContent=S.trayOn?"Slender is running":"Slender isn't running"}
+function apps(){const no=S.dev==="call"||DEV[S.dev]?.noapps;$("#apps").innerHTML=no?`<span class="app" style="padding:7px 0;cursor:default;background:none">${S.dev==="call"?"The same in every app":"Settings here are the same in every app"}</span>`:APPS.map(a=>`<button class="app" data-app="${a[0]}" aria-pressed="${S.app===a[0]}">${a[1]}</button>`).join("")}
+function say(){
+  const p=part(),el=$("#say");let h;
+  if(S.dev==="call"){const c=k=>`<em>${esc(S.cfg["call|"+k])}</em>`,s=S.cfg["call|snd"];h=`When a call rings, the mouse buzzes${s==="None"?"":` and <em>${s}</em> plays`}. ${c("yes")} answers, ${c("no")} rejects.`}
+  else if(!p)h=`Pick a ${S.dev==="keyboard"?"key":S.dev==="mouse"?"button":"part"} on the <em>${DEV[S.dev].name}</em>.`;
+  else if(p.kind==="action"){const w=S.app==="all"||DEV[S.dev].noapps?"":` in <em>${APPS.find(a=>a[0]===S.app)[1]}</em>`;h=`<em>${p.name}</em> on the ${DEV[S.dev].name} <em>${esc(info(val(p))[2])}</em>${w}.`}
+  else h=`${p.name}: <em>${esc(val(p))}</em>.`;
+  if(el.innerHTML!==h)el.innerHTML=h;
+}
+function chipHTML(p){const own=S.app!=="all"&&!DEV[S.dev].noapps&&S.cfg[keyOf(p)]!==undefined;return`<button class="chip${p.sub?" sub":""}${own?" own":""}" data-id="${p.id}" aria-pressed="${S.sel===p.id}"${own?` title="Only in ${APPS.find(a=>a[0]===S.app)[1]}"`:""}><span class="n">${p.chip||p.name}</span><span class="a">${esc(show(p,val(p)))}</span></button>`}
+function stage(){
+  const c=$("#canvas");
+  if(S.dev==="call"){c.className="";c.innerHTML=`<div id="calls"><div id="ring">${PHONE}A call rings</div><div id="rows">${CALL.map(r=>`<div class="row" data-row="${r[0]}"><h3 id="h_${r[0]}">${r[1]}</h3><div class="seg" role="radiogroup" aria-labelledby="h_${r[0]}">${r[2].map(o=>`<button role="radio" aria-checked="${S.cfg["call|"+r[0]]===o}" data-call="${r[0]}" data-v="${o}">${o}</button>`).join("")}</div></div>`).join("")}</div></div>`;return}
+  const d=DEV[S.dev];c.className=d.small?"small":"";
+  c.innerHTML=`<div id="cell"><div id="photo"><img alt="${d.name}" src="${A["img_"+d.img]}">${d.parts.filter(p=>!p.sub).map(p=>`<button class="dot${S.sel===p.id?" on":""}" tabindex="-1" data-id="${p.id}" aria-label="${p.name}" style="left:${p.x}%;top:${p.y}%"><i></i></button>`).join("")}</div><div id="fresh">${S.mode==="asleep"&&S.dev!=="base"?`Asleep. Last seen at ${d.pct}`:d.age}</div></div><div id="chips">${d.parts.map(chipHTML).join("")}</div>`;
+  fit();
+}
+function fit(){const d=DEV[S.dev],c=$("#cell"),p=$("#photo");if(!d||!c)return;const H=c.clientHeight-30,w=Math.min(c.clientWidth,H*d.ar,d.small?620:400),h=w/d.ar;Object.assign(p.style,{width:w+"px",height:h+"px",left:(c.clientWidth-w)/2+"px",top:(H-h)/2+"px"})}
+const LINES={saving:[DOTS,()=>"Saving"],live:[TICK,()=>S.dev==="call"?"Live on "+you():"Live on "+you()],asleep:[PAUSE,()=>`Saved. Starts when ${you()} wakes`],off:[PAUSE,()=>"Saved. Slender isn't running"],slow:[PAUSE,()=>"Saved, not confirmed yet"],fail:[CROSS,()=>"Not saved. Your old choice still works"]};
+function endCard(extra){
+  const e=$("#end"),k=curKey();
+  if(S.ask){e.dataset.s="asleep";e.innerHTML=`<h2>Change to ${esc(S.ask.x)}?</h2><p>${PAUSE}<span>${part().ask}</span></p><button class="act" data-do="yes">Change and restart</button><button class="quiet" data-do="no">Keep ${esc(val(part()))}</button>`;return}
+  if(!k){e.dataset.s="none";e.innerHTML=`<h2>Nothing picked yet</h2><p>What the ${S.dev==="mouse"?"button":S.dev==="keyboard"?"key":"part"} does shows here.</p>`;return}
+  const s=stat(k),[ic,tx]=LINES[s.s],p=part(),h=S.hist.at(-1);e.dataset.s=s.s;
+  const btn=s.s==="off"?'<button class="act" data-do="start">Start Slender</button>':s.s==="fail"?'<button class="act" data-do="retry">Try again</button>':"";
+  e.innerHTML=`<h2>${S.dev==="call"?"Phone calls":esc(show(p,val(p)))}</h2><p>${ic}<span>${extra||tx()}</span></p>${btn}${h&&h.sk===k&&s.s!=="fail"?'<button id="undo" title="Ctrl+Z">Undo</button>':""}`;
+}
+function fuzzy(q,id){const i=info(id),t=(i[0]+" "+i[1]+" "+i[3]).toLowerCase();if(!q)return 1;const n=i[0].toLowerCase();if(n.startsWith(q))return 5;if(n.split(/\W+/).some(w=>w.startsWith(q)))return 4;if(t.includes(q))return 3;let j=0;for(const c of n)if(c===q[j])j++;return j===q.length?1:0}
+let shown=[];
+function pick(){
+  const el=$("#pick"),p=part();
+  if(S.dev==="call"){const c=S.cfg,t=(k,n,l)=>`<span class="tag ${k}" style="left:${SPOT[c["call|"+k]][0]}%;top:${SPOT[c["call|"+k]][1]}%">${l}</span>`;el.innerHTML=`<p class="help">Nothing to save. Each choice takes effect as you click it.</p><div id="mini"><img alt="MX Master 4" src="${A.img_mouse}">${t("yes",0,"Answer")}${t("no",0,"Reject")}</div><div style="text-align:center"><button class="act" data-do="ring">Try a ring</button></div>`;return}
+  if(!p){el.innerHTML=`<p class="none">Click a dot on the picture, or a label beside it.</p>`;return}
+  if(p.kind==="range"){el.innerHTML=`<p class="help">Click a level. 0 is silent.</p><div class="notches" role="radiogroup" aria-label="${p.name}">${Array.from({length:16},(_,i)=>`<button role="radio" aria-checked="${i===val(p)}" aria-label="${i}" class="${i<=val(p)&&val(p)>0?"lit":""}" data-v="${i}" style="--h:${10+i*6}%"><i></i></button>`).join("")}</div><div class="scale"><span>0</span><span>15</span></div>`;return}
+  if(p.kind==="choice"){el.innerHTML=`<p class="help">${p.help||"Click one. It is written to the device, then read back."}</p><div id="list" role="listbox" aria-label="${p.name}">${p.vals.map(x=>`<button class="opt" role="option" aria-selected="${x===val(p)}" data-v="${x}">${x}${x===val(p)?TICK:""}</button>`).join("")}</div>`;return}
+  el.innerHTML=`<label class="sr" for="find">Find an action</label><input id="find" autocomplete="off" spellcheck="false" placeholder="Find an action"><button id="rec">Record a shortcut</button><div id="list" role="listbox" aria-label="Actions for ${p.name}"></div>`;list("");
+}
+function list(q){
+  const p=part();q=q.trim().toLowerCase();const src=p.pair?PAIR:ACT,ids=Object.keys(src).filter(k=>k!=="normal"||S.dev==="headset").map(k=>[k,fuzzy(q,k)]).filter(x=>x[1]);
+  const g=[];const own=S.cfg[keyOf(p)]!==undefined&&app()!=="all";
+  if(q){ids.sort((a,b)=>b[1]-a[1]);if(ids.length)g.push(["Best match",ids.map(x=>x[0])])}
+  else{if(own)g.push(["This app",["@same"]]);if(!p.pair)g.push(["Used lately",S.used.slice(0,3)]);const by={};ids.forEach(([k])=>(by[src[k][3]]??=[]).push(k));const first=S.app==="excel"?"Excel":S.app==="edge"?"Browse":null;Object.keys(by).sort((a,b)=>(b===first)-(a===first)||(a==="Slender")-(b==="Slender")).forEach(k=>g.push([k,by[k]]))}
+  shown=g.flatMap(x=>x[1]);S.cur=q?0:-1;let i=0;
+  $("#list").innerHTML=g.length?g.map(([t,a])=>`<div role="group" aria-label="${t}"><h3>${t}</h3>${a.map(k=>{const on=k===val(p),x=k==="@same"?["Same as All apps",""]:info(k);return`<button class="opt${i++===S.cur?" cur":""}" role="option" tabindex="-1" aria-selected="${on}" data-act="${k}">${esc(x[0])}${on?TICK:""}${x[1]?`<kbd>${x[1]}</kbd>`:""}</button>`}).join("")}</div>`).join(""):`<p class="none">No action called "${esc(q)}". Record it as a shortcut instead.</p>`;
+}
+function all(){shelf();apps();say();stage();endCard();pick();wire();labels();trayLine()}
+function labels(){const p=part(),b=$("#press");const ok=S.dev==="call"||p?.kind==="action";b.disabled=!ok||!S.ready;b.textContent=S.dev==="call"?"Ring the phone":p?.kind==="action"?`Press ${p.name} for real`:"Press the real button"}
+
+/* ---------- moving between things ---------- */
+async function goDev(k,quick){
+  if(k===S.dev)return;settle();const from=$(`.dev[data-dev="${k}"] img`)?.getBoundingClientRect();stopRec();
+  S.dev=k;S.sel=null;S.ask=null;all();
+  if(k==="call"){W.querySelectorAll(".lead").forEach((p,i)=>drawIn(p,320,i*50));W.querySelectorAll(".main").forEach((p,i)=>drawIn(p,320,200+i*50));$$(".row").forEach((r,i)=>play(r,[{opacity:0,transform:"translateX(-16px)"},{opacity:1,transform:"none"}],{duration:300,delay:80+i*50}));return}
+  const img=$("#photo img"),to=img.getBoundingClientRect();
+  if(from&&!quick)play(img,[{transformOrigin:"0 0",transform:`translate(${from.left-to.left}px,${from.top-to.top}px) scale(${from.width/to.width})`},{transformOrigin:"0 0",transform:"none"}],{duration:450});
+  mark($("#photo"));const d=quick?0:300,n=DEV[k].parts.length,st=Math.min(40,300/n);
+  $$(".dot").forEach((x,i)=>play(x,[{transform:"scale(0)"},{transform:"scale(1.5)",offset:.6},{transform:"scale(1)"}],{duration:320,delay:d+i*st}));
+  W.querySelectorAll(".lead").forEach((p,i)=>drawIn(p,260,d+60+i*st));
+  $$(".chip").forEach((x,i)=>play(x,[{opacity:0,transform:"translateX(-18px)"},{opacity:1,transform:"none"}],{duration:260,delay:d+120+i*st}));
+  if(DEV[k].charging)play($(`.dev[data-dev="${k}"] small`),[{opacity:1},{opacity:.35},{opacity:1}],{duration:2400,easing:"ease-in-out"});
+}
+function goPart(id,focus=true){
+  if(!S.ready)return;stopRec();S.sel=id;S.ask=null;
+  $$(".chip").forEach(c=>c.setAttribute("aria-pressed",c.dataset.id===id));const p=part();
+  $$(".dot").forEach(d=>d.classList.toggle("on",!!p&&d.dataset.id===(p.sub?"ges":id)));
+  say();endCard();pick();wire();labels();drawIn($("#wires .main"),350);mark($(`.chip[data-id="${id}"]`));
+  if(focus)$("#find")?.focus({preventScroll:true});
+}
+function goApp(a){
+  if(a===S.app)return;settle();S.app=a;S.ask=null;stopRec();apps();say();
+  const ps=DEV[S.dev].parts,cs=$$(".chip"),st=Math.min(48,560/cs.length);
+  cs.forEach((c,i)=>{const t=document.createElement("div");t.innerHTML=chipHTML(ps[i]);const n=t.firstChild;const put=()=>{c.className=n.className;c.title=n.title;c.innerHTML=n.innerHTML};
+    if(calm()){const ch=c.innerHTML!==n.innerHTML;put();if(ch)mark(c);return}
+    play(c,[{transform:"rotateX(0)"},{transform:"rotateX(-90deg)"}],{duration:130,delay:i*st,easing:"ease-in"}).then(()=>{put();play(c,[{transform:"rotateX(90deg)"},{transform:"rotateX(0)"}],{duration:190})})});
+  endCard();pick();wire();labels();
+}
+
+/* ---------- changing something ---------- */
+// The pretend tray: answers with the change number it applied. An answer for an older number is ignored.
+function tray(rev,k){
+  const set=s=>{const c=S.st[k];if(!c||c.rev!==rev)return false;c.s=s;return true};
+  return (async()=>{await wait(300);
+    if(S.mode==="fail"){return set("fail")&&"fail"}
+    if(!S.trayOn)return set("off")&&"off";
+    if(S.mode==="asleep"&&!k.startsWith("base"))return set("asleep")&&"asleep";
+    if(S.mode==="slow"){await wait(2700);if(set("slow"))refresh(k);await wait(1500);return set("live")&&"live"}
+    await wait(k.includes("|all|")&&DEV[k.split("|")[0]]?.noapps?450:200);return set("live")&&"live"})();
+}
+function refresh(k){if(curKey()===k){endCard();wire()}}
+async function change(ck,sk,x,opt={}){
+  const prev=S.cfg[ck],rev=++S.rev,before=opt.before;
+  if(x===undefined)delete S.cfg[ck];else S.cfg[ck]=x;
+  if(!opt.undo)S.hist.push({ck,sk,prev,dev:S.dev,app:S.app,sel:S.sel});
+  S.st[sk]={s:"saving",rev};S.last={ck,sk,x,prev};
+  if(S.clicks){$("#count").textContent=`Last change: ${S.clicks} click${S.clicks>1?"s":""}`}S.clicks=0;
+  settle();const answer=tray(rev,sk),mine=()=>S.st[sk].rev===rev&&curKey()===sk;
+  say();endCard();wire();if(opt.draw)opt.draw();
+  if(opt.fly&&before)await fly(before,opt.fly);
+  if(opt.chip)opt.chip();
+  if(!mine()){finish(await answer,rev,ck,sk,prev);return}
+  if(!opt.nopulse)await pulse(0,.86,360);
+  const r=await answer;if(S.st[sk].rev!==rev)return;
+  if(r==="live"&&mine()&&!opt.nopulse)await pulse(.86,1,160);
+  finish(r,rev,ck,sk,prev);
+}
+function finish(r,rev,ck,sk,prev){
+  if(!r||S.st[sk].rev!==rev)return;
+  if(r==="fail"){if(prev===undefined)delete S.cfg[ck];else S.cfg[ck]=prev;S.hist=S.hist.filter(h=>h.ck!==ck||h!==S.hist.at(-1));
+    if(curKey()===sk){if(S.dev==="call"){stage();pick()}else{redoChip();choices()}say();endCard();wire();play($("#wires .main"),[0,-5,5,-3,2,0].map(x=>({transform:`translateX(${x}px)`})),{duration:400});mark($("#end"))}return}
+  if(curKey()!==sk)return;endCard();wire();
+  if(r==="live"){play($("#end svg"),[{transform:"scale(0)"},{transform:"scale(1.4)",offset:.6},{transform:"scale(1)"}],{duration:300});mark($("#end"));choices()}
+}
+// The chosen action travels back along the wire and lands on its button.
+async function fly(from,text){
+  const w=$("#wires .main"),chip=$(".chip[aria-pressed=true]");if(calm()||!w||!chip)return;
+  const f=document.createElement("div");f.className="fly";f.textContent=text;win.append(f);const h=f.offsetHeight/2,b=box(chip),L=w.getTotalLength(),pts=[[from.l,from.y-h]];
+  let end=L;for(let i=0;i<=60;i++){const q=w.getPointAtLength(L*(1-i/60));if(q.x<=b.r){end=L*(1-i/60);break}}
+  for(let i=0;i<=10;i++){const q=w.getPointAtLength(L-(L-end)*i/10);pts.push([q.x-(i===10?f.offsetWidth+8:f.offsetWidth/2),q.y-h])}
+  await play(f,pts.map((q,i)=>({transform:`translate(${q[0]}px,${q[1]}px)`,offset:i?.3+.7*(i-1)/10:0})),{duration:480,easing:"cubic-bezier(.4,0,.3,1)"});f.remove();
+}
+const redoChip=()=>{const p=part(),c=$(`.chip[data-id="${p?.id}"]`);if(!c)return;const t=document.createElement("div");t.innerHTML=chipHTML(p);c.className=t.firstChild.className;c.innerHTML=t.firstChild.innerHTML;c.title=t.firstChild.title;play(c.querySelector(".a"),[{transform:"scale(1.18)"},{transform:"none"}],{duration:200});mark(c)};
+const choices=()=>{const p=part();if(!p)return;const s=$("#list")?.scrollTop;if(p.kind==="action"){const q=$("#find")?.value||"";list(q)}else pick();if($("#list"))$("#list").scrollTop=s||0};
+function setPart(x,el,undo){
+  const p=part();if(!p)return;const k=keyOf(p);if(x==="@same")x=undefined;
+  if(x!==undefined&&x===val(p)&&!undo){endCard("Already set. Nothing changed");return}
+  if(p.ask&&!S.ask&&!undo){S.ask={x};endCard();$("[data-do=no]").focus();return}
+  S.ask=null;const before=el&&box(el);if(p.kind==="action"&&x&&!undo&&ACT[x])S.used=[x,...S.used.filter(u=>u!==x)];
+  const name=x===undefined?show(p,S.cfg[keyOf(p,"all")]??p.def):show(p,x);
+  change(k,k,x,{undo,before,fly:before?name:null,chip:redoChip,draw:p.kind==="range"?()=>{pick();$(`.notches [data-v="${x}"]`)?.focus()}:null});
+}
+function setCall(k,x,undo){
+  const ck="call|"+k,o=k==="yes"?"call|no":k==="no"?"call|yes":null;if(S.cfg[ck]===x)return;
+  const was=S.cfg[ck],tags={};$$(".tag").forEach(t=>tags[t.classList[1]]=t.getBoundingClientRect());
+  if(o&&S.cfg[o]===x)S.cfg[o]=was; // never the same button for both: they swap
+  change(ck,"call",x,{undo,nopulse:true,draw(){
+    CALL.forEach(r=>$$(`[data-call=${r[0]}]`).forEach(b=>b.setAttribute("aria-checked",b.dataset.v===S.cfg["call|"+r[0]])));
+    pick();$$(".tag").forEach(t=>{const a=tags[t.classList[1]],b=t.getBoundingClientRect();if(a&&(a.top!==b.top||a.left!==b.left)){play(t,[{translate:`${a.left-b.left}px ${a.top-b.top}px`},{translate:"0 0"}],{duration:420});mark(t)}});
+    const w=$(`#wires .main[data-row="${k}"]`);pulse(0,1,480,w?.getAttribute("d"))}});
+}
+function undo(){
+  const h=S.hist.pop();if(!h)return;S.clicks=0;
+  if(h.dev!==S.dev){goDev(h.dev,true)}if(h.app!==S.app&&h.dev!=="call"){goApp(h.app)}
+  if(h.dev==="call"){const k=h.ck.split("|")[1];setCall(k,h.prev,true);return}
+  if(S.sel!==h.sel)goPart(h.sel,false);const p=part(),x=h.prev;setPart(x===undefined?"@same":x,null,true);
+}
+async function feel(){
+  if(S.dev==="call")return ringTest();const p=part();if(!p)return;const k=curKey(),i=info(val(p)),s=stat(k).s;
+  if(S.mode==="asleep"){setMode("ok");return}
+  if(!S.trayOn||s==="fail"||s==="saving"){endCard(!S.trayOn?"Slender isn't running, so nothing happened":undefined);return}
+  const d=$(`.dot[data-id="${p.sub?"ges":p.id}"]`);play(d,[{transform:"none"},{transform:"scale(1.7)"},{transform:"none"}],{duration:300});mark($(`.chip[data-id="${p.id}"]`));
+  await pulse(0,1,500);if(curKey()!==k)return;endCard(i[1]?`Felt it. Sent ${i[1]}`:"Felt it. Done");await wait(1800);if(curKey()===k&&!S.ask)endCard();
+}
+async function ringTest(){
+  if(S.busy||S.dev!=="call")return;S.busy=true;const on=()=>S.dev==="call";
+  play($("#ring"),[0,-7,7,-6,6,0].map(r=>({transform:`rotate(${r}deg)`})),{duration:500});endCard("Pretend call. The mouse is buzzing");
+  $("#mini")&&play($("#mini"),[0,-4,4,-4,4,-3,3,0].map(x=>({transform:`translateX(${x}px)`})),{duration:560,delay:250});
+  const w=$$("#wires .main");for(const r of ["src","snd","yes","no"]){if(!on())break;const row=$(`.row[data-row=${r}]`);mark(row);const p=w.find(x=>x.dataset.row===r);await pulse(0,1,260,p?.getAttribute("d"));if(calm())await wait(300)}
+  if(on()){endCard(`Pretend call. ${S.cfg["call|yes"]} would answer it`);await wait(1600);if(on())endCard()}S.busy=false;
+}
+
+/* ---------- shortcut recorder: saves when every key is let go ---------- */
+const NAMES={" ":"Space",ArrowLeft:"Left",ArrowRight:"Right",ArrowUp:"Up",ArrowDown:"Down",Escape:"Esc"};
+function startRec(){S.rec={down:new Set(),chord:""};const r=$("#rec");r.classList.add("on");r.textContent="Press the keys";r.focus()}
+function stopRec(){S.rec=null;const r=$("#rec");if(r){r.classList.remove("on");r.textContent="Record a shortcut"}}
+addEventListener("keydown",e=>{
+  if(S.rec){e.preventDefault();e.stopPropagation();const mod=["Control","Shift","Alt","Meta"].includes(e.key);if(e.key==="Escape"&&!e.ctrlKey&&!e.altKey&&!e.shiftKey){stopRec();return}
+    S.rec.down.add(e.code);const ms=[e.ctrlKey&&"Ctrl",e.altKey&&"Alt",e.shiftKey&&"Shift",e.metaKey&&"Win"].filter(Boolean);if(!mod){const n=NAMES[e.key]||(/^Digit|^Key/.test(e.code)?e.code.slice(-1):e.key.length===1?e.key.toUpperCase():e.key);S.rec.chord=[...ms,n].join("+")}
+    $("#rec").textContent=S.rec.chord||ms.join("+")+"+";return}
+  if(e.ctrlKey&&e.key.toLowerCase()==="z"&&S.hist.length&&!($("#find")?.value)){e.preventDefault();undo();return}
+  if(e.target.id==="find"){if(e.key==="ArrowDown"||e.key==="ArrowUp"){e.preventDefault();S.cur=Math.max(0,Math.min(shown.length-1,S.cur+(e.key==="ArrowDown"?1:-1)));const o=$$(".opt");o.forEach((x,i)=>x.classList.toggle("cur",i===S.cur));o[S.cur]?.scrollIntoView({block:"nearest"})}
+    else if(e.key==="Enter"){const o=$$(".opt")[S.cur];if(o)setPart(o.dataset.act,o)}
+    else if(e.key==="Escape"){if(e.target.value){e.target.value="";list("")}else $(".chip[aria-pressed=true]")?.focus()}}
+  const c=e.target.closest?.(".chip");if(c&&(e.key==="ArrowDown"||e.key==="ArrowUp")){e.preventDefault();(e.key==="ArrowDown"?c.nextElementSibling:c.previousElementSibling)?.focus()}
+},true);
+addEventListener("keyup",e=>{if(!S.rec)return;e.preventDefault();S.rec.down.delete(e.code);if((S.rec.down.size===0||e.key==="Meta")&&S.rec.chord){const c=S.rec.chord,r=$("#rec");stopRec();const known=Object.keys(ACT).find(k=>ACT[k][1]===c);setPart(known||"keys:"+c,r)}},true);
+addEventListener("blur",()=>S.rec&&stopRec());
+
+/* ---------- input ---------- */
+document.addEventListener("click",e=>{
+  const t=e.target.closest("button");if(t&&win.contains(t))S.clicks++;if(!t)return;const d=t.dataset;
+  if(d.dev){S.clicks=1;goDev(d.dev)}else if(d.app)goApp(d.app);
+  else if(t.classList.contains("chip")||t.classList.contains("dot")){S.clicks=1;goPart(d.id)}
+  else if(d.act)setPart(d.act,t);else if(d.call)setCall(d.call,d.v);
+  else if(d.v!==undefined)setPart(part().kind==="range"?+d.v:d.v,t);
+  else if(t.id==="undo")undo();else if(t.id==="rec")S.rec?stopRec():startRec();else if(t.id==="press")feel();
+  else if(d.do==="ring")ringTest();else if(d.do==="start")startTray();else if(d.do==="retry"){setMode("ok");const l=S.last;l.sk==="call"?setCall(l.ck.split("|")[1],l.x):setPart(l.x===undefined?"@same":l.x,$("#end"))}
+  else if(d.do==="yes"){setPart(S.ask.x,t)}else if(d.do==="no"){S.ask=null;endCard()}
+  else if(d.mode)setMode(d.mode);else if(d.motion){S.motion=d.motion;settle();document.body.classList.toggle("calm",calm());lab()}else if(d.theme){document.documentElement.dataset.theme=d.theme;lab()}
+});
+document.addEventListener("input",e=>{if(e.target.id==="find")list(e.target.value)});
+document.addEventListener("pointerover",e=>{const t=e.target.closest(".chip,.dot");$$(".hot:not(#calls *)").forEach(x=>x.closest("#wires")&&S.dev==="call"||x.classList.remove("hot"));if(t&&S.dev!=="call"){const id=t.dataset.id;$$(`.chip[data-id="${id}"],.dot[data-id="${id}"],.lead[data-id="${id}"]`).forEach(x=>x.classList.add("hot"))}});
+
+/* ---------- prototype controls ---------- */
+function lab(){
+  const g=(id,a,cur,k)=>{const el=$(id);$$(id+" button").forEach(b=>b.remove());el.insertAdjacentHTML("beforeend",a.map(x=>`<button role="radio" aria-checked="${x[0]===cur}" data-${k}="${x[0]}">${x[1]}</button>`).join(""))};
+  g("#modes",[["ok","It works"],["asleep","Device asleep"],["off","Slender closed"],["fail","Save fails"],["slow","Slow answer"]],S.mode,"mode");
+  g("#motions",[["full","Full"],["calm","Reduced"]],S.motion,"motion");g("#themes",[["dark","Dark"],["light","Light"]],document.documentElement.dataset.theme,"theme");
+}
+function setMode(x){const was=S.mode;S.mode=x;S.trayOn=x!=="off";lab();trayLine();shelf();if(S.dev!=="call"&&$("#fresh"))$("#fresh").textContent=x==="asleep"&&S.dev!=="base"?`Asleep. Last seen at ${DEV[S.dev].pct}`:DEV[S.dev].age;if(x!=="off"&&x!=="asleep")flush();else if(was!==x)flush(true)}
+function flush(only){for(const [k,s] of Object.entries(S.st)){if(s.s!=="off"&&s.s!=="asleep")continue;if(only){s.s=S.trayOn?"asleep":"off";refresh(k);continue}s.s="saving";const r=s.rev;refresh(k);wait(250).then(async()=>{if(curKey()===k&&S.dev!=="call")await pulse(0,1,500);if(s.rev===r&&s.s==="saving"){s.s="live";refresh(k)}})}}
+async function startTray(){await loading([["Starting Slender",300],["Finding your devices",380],["Applying your changes",320]]);setMode("ok")}
+async function loading(steps){const l=$("#load"),[a,b]=l.querySelectorAll("span"),i=l.querySelector("i");i.style.transform="scaleX(0)";l.hidden=false;W.style.opacity=0;for(let n=0;n<steps.length;n++){a.textContent=steps[n][0];b.textContent=`${n} of ${steps.length} done`;await wait(steps[n][1]);i.style.transform=`scaleX(${(n+1)/steps.length})`}b.textContent=`${steps.length} of ${steps.length} done`;await wait(calm()?0:200);l.hidden=true;W.style.opacity=1}
+
+/* ---------- start ---------- */
+$$("[data-img]").forEach(i=>i.src=A["img_"+i.dataset.img]);
+document.documentElement.dataset.theme=matchMedia("(prefers-color-scheme:light)").matches?"light":"dark";document.body.classList.toggle("calm",calm());
+mq.addEventListener("change",()=>{S.motion=mq.matches?"calm":"full";document.body.classList.toggle("calm",calm());lab()});
+new ResizeObserver(()=>{if(S.dev){if(S.dev!=="call")fit();wire()}}).observe(win);
+window.slender={state:S,running:()=>document.getAnimations().length};
+lab();S.dev="mouse";all();S.dev=null;
+loading([["Reading your settings",240],["Asking Slender for live values",300],["Checking your devices",260]]).then(()=>{S.ready=true;if(!S.dev)goDev("mouse",false)});
+});
+</script>
+<script type="application/json" id="assets">@@ASSETS@@</script>
+</body>
+</html>

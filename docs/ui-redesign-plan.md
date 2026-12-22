@@ -1,7 +1,8 @@
 # UI redesign plan: the wire
 
-For your review. Nothing here is in the app yet, and nothing gets built until you approve it.
-Open [ui-redesign/prototype.html](ui-redesign/prototype.html) first: it shows the main job end to end.
+**Draft, on hold.** The redesign comes last, after every other milestone. Until then the app keeps its current look.
+Nothing here is in the app, and nothing gets built until you approve it.
+[ui-redesign/prototype-draft.html](ui-redesign/prototype-draft.html) is unfinished and has never been run.
 
 **The idea in one line:** a copper wire runs from the device, through the button you picked, to the action. When you choose, a pulse runs down it, and the end only turns green when Slender confirms the change is live.
 
