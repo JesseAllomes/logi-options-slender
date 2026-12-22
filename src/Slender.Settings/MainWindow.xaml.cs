@@ -110,6 +110,7 @@ public sealed partial class MainWindow : Window
 
         _ready = true;
         RebuildAll();
+        _ = RefreshFirmwareAsync(); // the unfinished-update bar, on whatever page opens
         FocusSelectedHotspot(keyboard: false); // no focus ring until the user presses a key
     }
 
@@ -137,6 +138,7 @@ public sealed partial class MainWindow : Window
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(TitleBar);
         SystemBackdrop = new MicaBackdrop();
+        AppWindow.Changed += (_, _) => SyncFirmwareTimer(); // minimised and restored
         Title = "Slender";
 
         _hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
@@ -213,6 +215,7 @@ public sealed partial class MainWindow : Window
             _ui.Save(UiPath);
         }
 
+        CloseFirmware();
         _deferred?.Cancel();
         StopIdentify();
         _calibration?.Close(); // it shares this window's config service
@@ -386,8 +389,11 @@ public sealed partial class MainWindow : Window
         }
         else
         {
+            DropFirmwarePanels();
             BuildPage();
         }
+
+        SyncFirmwareTimer();
     }
 
     private void OnConfigChanged()
@@ -453,6 +459,7 @@ public sealed partial class MainWindow : Window
         }
 
         UpdateInfoBars();
+        _ = RefreshFirmwareAsync();
         UpdateHeadingBattery();
         UpdateStageDim();
         string versionRow = UpdateText.Version(_status.Status, string.Empty) + _status.TrayRunning;

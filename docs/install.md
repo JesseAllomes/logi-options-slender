@@ -17,6 +17,8 @@ Setup keeps its own folder, so it never touches `%APPDATA%\Slender` (config) or 
 
 If Options+ is running, the tray still starts but the mouse and keyboard engines wait. The menu shows "Paused - Logi Options+ is running" and `status.json` has `OptionsPlusRunning=true`. The tray checks every 30 seconds and starts the engines once Options+ is gone. To switch over properly see `docs/switch-over.md` section B.
 
+To update device firmware, use **Update firmware** in Settings, General: it installs or switches on Options+, you update there, and Slender then switches it off again or removes it. Until that is finished Settings shows a bar with **Carry on** and **Undo**.
+
 ## Update
 
 Slender updates itself from GitHub Releases on https://github.com/JesseAllomes/logi-options-slender: `scripts\Build-Setup.ps1` bakes the repo URL into the tray as the default update source. The repo is public, so the app needs no token to read releases.

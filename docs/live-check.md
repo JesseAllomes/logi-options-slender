@@ -70,6 +70,33 @@ You need: the mouse, the keyboard, the headset on its base, the earbuds in their
     - Lead reads: log `Sync: Settings saved to OneDrive.` from the tray. If Sync now got there first, the page says it was saved and the log stays quiet; both are a pass.
     - After: pick your old ring sound again.
 
+## 7. Firmware update (your first real try; its own sitting)
+
+This is a live check of a real firmware tool: it changes what is inside the mouse and the keyboard. **Charge both devices first** (put fresh batteries in the keyboard if it is low) and leave the PC plugged in. Don't start near the time your PC installs its nightly updates: an update of Options+ in the middle would disturb the firmware update. Keep about half an hour free.
+
+13. **Open Settings, General, and look at Firmware.**
+    - See: a version for the mouse and the keyboard, a Release notes row and an Update firmware row. No bar at the top.
+    - Lead reads: status `firmware`, `firmwareReadAt` and `firmwareSince` for both devices.
+14. **Press "Update firmware". Answer Yes to the Windows admin prompt.** If Options+ is not installed, this installs it first and takes a few minutes; carrying on accepts Logitech's licence.
+    - See: Options+ opens, Settings shows step "Update" with "Slender has let go", and a bar "Firmware update not finished" is at the top. The mouse and keyboard still work as plain Windows devices.
+    - Lead reads: `%LOCALAPPDATA%\Slender\firmware-update.json` is there; status `pausedForOptionsPlus: true`.
+15. **WRITES to the mouse and the keyboard. In Options+, update one device at a time, and keep the other one connected.** A device can stop answering for a few minutes: wait. Don't switch it off, unplug its receiver or restart the PC. If Options+ offers no update, say so and go on.
+    - See: Options+ says each update has finished.
+    - Lead reads: nothing until the next step.
+16. **Press "I've finished", answer Yes, then answer the admin prompt.**
+    - See: step "Check", with each version before and after, or "No change". "Move the mouse" or "Press a key" means that device has not answered yet: do so.
+    - Lead reads: status `firmwareReadAt` is later than the click for both; no Options+ process is left.
+17. **Choose "Keep it, switched off" or "Remove Logi Options+".** If you remove it, answer Logitech's window, then press "Remove Logi Plugin Service" if it is offered, then "Done". Say what the uninstaller showed.
+    - See: the bar goes. The mouse and keyboard do what you set in Slender again: try a mouse button and an Fn key.
+    - Lead reads: `firmware-update.json` is gone; status `pausedForOptionsPlus: false`.
+
+**If it goes wrong**
+
+- The mouse and keyboard keep working as plain Windows devices while Slender has let go of them.
+- Press **Undo**, on the bar or on the page. While an update may be running it asks first. It puts Options+ back as it was: switched off, or removed if it was not there before.
+- If Logi Options+ will not go away, remove it in Windows Settings, Apps.
+- If a screen or Logitech's installer is stuck and no device is in the middle of an update, restart the PC and open Settings, General again: it carries on from where it was. "Stop following this update", where it is offered, only drops Slender's note; it starts, ends and removes nothing.
+
 ## Not in this sitting
 
 - **m7 (Options+ gone for good):** needs a week with it off, not a step. The lead checks that its service is still disabled and that Excel has had no new faults.

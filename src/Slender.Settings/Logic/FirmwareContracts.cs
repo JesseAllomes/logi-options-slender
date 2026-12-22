@@ -61,6 +61,8 @@ public sealed record FirmwareView(string Title, string Text, IReadOnlyList<Firmw
     public FirmwareButton? Main { get; init; }
     public FirmwareButton? Second { get; init; }
     public FirmwareButton? Undo { get; init; }
+    /// <summary>The way out of a screen whose other buttons all need an admin prompt.</summary>
+    public FirmwareButton? Leave { get; init; }
     /// <summary>Battery levels before the update, or versions after it.</summary>
     public IReadOnlyList<string> Lines { get; init; } = [];
     public IReadOnlyList<string> Warnings { get; init; } = [];
@@ -71,5 +73,5 @@ public sealed record FirmwareView(string Title, string Text, IReadOnlyList<Firmw
     /// <summary>A record exists: an update is being followed.</summary>
     public bool UnderWay { get; init; }
 
-    public IEnumerable<FirmwareButton> Buttons => new[] { Main, Second, Undo }.OfType<FirmwareButton>();
+    public IEnumerable<FirmwareButton> Buttons => new[] { Main, Second, Undo, Leave }.OfType<FirmwareButton>();
 }

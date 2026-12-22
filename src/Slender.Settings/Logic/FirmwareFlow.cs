@@ -25,11 +25,14 @@ public sealed class FirmwareFlow(IOptionsPlusPc pc, IOptionsPlusActions actions,
     private DateTimeOffset? _installerSince;
 
     /// <summary>The screen for what is true now. Runs and writes nothing.</summary>
-    public FirmwareView View(SlenderStatus? status, bool trayRunning, OptionsPlusFacts facts)
+    public FirmwareView View(SlenderStatus? status, bool trayRunning, OptionsPlusFacts facts) =>
+        View(records.Load(), status, trayRunning, facts);
+
+    /// <summary>The same for a record already read, so the screen's thread never waits for the file.</summary>
+    public FirmwareView View(FirmwareUpdateRecord? record, SlenderStatus? status, bool trayRunning, OptionsPlusFacts facts)
     {
-        var record = records.Load();
         var view = Build(record, status, trayRunning, facts);
-        return _busy ? view with { Main = null, Second = null, Undo = null, Message = null, Running = _running } : view;
+        return _busy ? view with { Main = null, Second = null, Undo = null, Leave = null, Message = null, Running = _running } : view;
     }
 
     /// <summary>
@@ -43,7 +46,7 @@ public sealed class FirmwareFlow(IOptionsPlusPc pc, IOptionsPlusActions actions,
         _running = T.Busy;
         try
         {
-            var facts = pc.Read();
+            var facts = await ReadAsync();
             var record = records.Load();
             var button = Build(record, status(), true, facts).Buttons.FirstOrDefault(b => b.Action == action);
             if (button is null || (button.NeedsConfirm && !confirmed) || action == FirmwareAction.DownloadFromLogitech) return;
@@ -90,7 +93,7 @@ public sealed class FirmwareFlow(IOptionsPlusPc pc, IOptionsPlusActions actions,
     /// <summary>Step 1: only what is still missing of install, switch on and open; then on to Update.</summary>
     private async Task GetReadyAsync(FirmwareUpdateRecord record)
     {
-        var facts = pc.Read();
+        var facts = await ReadAsync();
         if (facts.InstallerRunning) return;
         // Running means it is there, whatever its uninstall entry says: nothing to install or open.
         if (!facts.Installed && !facts.Running)
@@ -102,7 +105,7 @@ public sealed class FirmwareFlow(IOptionsPlusPc pc, IOptionsPlusActions actions,
             }
 
             var result = await Try(actions.InstallAsync, T.Installing);
-            facts = pc.Read();
+            facts = await ReadAsync();
             if (result.Outcome != ActionOutcome.Ok || !facts.Installed)
             {
                 Say(InstallMessage(result, facts), f => !f.Installed);
@@ -127,12 +130,12 @@ public sealed class FirmwareFlow(IOptionsPlusPc pc, IOptionsPlusActions actions,
     /// <summary>Switches the service on when it is disabled, then opens Options+. False when that did not work.</summary>
     private async Task<bool> OpenOptionsAsync()
     {
-        var facts = pc.Read();
+        var facts = await ReadAsync();
         if (facts.InstallerRunning) return false;
         if (!facts.Running && facts.ServiceDisabled)
         {
             var on = await Try(actions.SwitchOnAsync, T.Busy);
-            facts = pc.Read();
+            facts = await ReadAsync();
             if (on.Outcome != ActionOutcome.Ok || facts.ServiceDisabled)
             {
                 Say(on.Outcome == ActionOutcome.Declined ? T.Declined : T.SwitchOnFailed, f => !f.Running);
@@ -159,7 +162,7 @@ public sealed class FirmwareFlow(IOptionsPlusPc pc, IOptionsPlusActions actions,
         if (!facts.Installed && !facts.Running) return;
         var result = await Try(actions.SwitchOffAsync, T.SwitchingOff);
         if (result.Outcome == ActionOutcome.Declined) Say(T.Declined, f => !IsOff(f));
-        else if (pc.Read().Running) Say(T.StillRunning, f => f.Running);
+        else if ((await ReadAsync()).Running) Say(T.StillRunning, f => f.Running);
     }
 
     private async Task RemoveAsync(FirmwareUpdateRecord record)
@@ -170,7 +173,7 @@ public sealed class FirmwareFlow(IOptionsPlusPc pc, IOptionsPlusActions actions,
     private async Task UninstallAsync()
     {
         var result = await Try(actions.UninstallAsync, T.Removing);
-        if (!pc.Read().Installed) return; // only the entry being gone proves it
+        if (!(await ReadAsync()).Installed) return; // only the entry being gone proves it
         Say(result switch
         {
             { Outcome: ActionOutcome.Declined } => T.Declined,
@@ -184,7 +187,7 @@ public sealed class FirmwareFlow(IOptionsPlusPc pc, IOptionsPlusActions actions,
         var step = record.Step == FirmwareStep.Undoing ? FirmwareStep.Undoing : FirmwareStep.Removing;
         if (Save(record with { Step = step, StepAt = _clock() }) is null) return;
         var result = await Try(actions.RemovePluginServiceAsync, T.Removing);
-        if (pc.Read().PluginServiceInstalled)
+        if ((await ReadAsync()).PluginServiceInstalled)
         {
             Say(result.Outcome == ActionOutcome.Declined ? T.Declined : T.PluginNotRemoved, f => f.PluginServiceInstalled);
         }
@@ -215,12 +218,15 @@ public sealed class FirmwareFlow(IOptionsPlusPc pc, IOptionsPlusActions actions,
         }
     }
 
+    /// <summary>The PC, read off the screen's thread.</summary>
+    private Task<OptionsPlusFacts> ReadAsync() => Task.Run(pc.Read);
+
     private static bool IsOff(OptionsPlusFacts facts) => !facts.Running && facts.ServiceDisabled;
 
     private async Task<bool> SwitchOffAsync()
     {
         var result = await Try(actions.SwitchOffAsync, T.SwitchingOff);
-        if (IsOff(pc.Read())) return true;
+        if (IsOff(await ReadAsync())) return true;
         Say(result.Outcome == ActionOutcome.Declined ? T.Declined : T.StillRunning, f => !IsOff(f));
         return false;
     }
@@ -273,6 +279,8 @@ public sealed class FirmwareFlow(IOptionsPlusPc pc, IOptionsPlusActions actions,
             _ => Screen(T.OverTitle, T.Over, 4) with { Main = new(T.Done, FirmwareAction.Done) },
         };
         view = view with { Message = _message is { } m && m.Holds(facts) ? m.Text : null, UnderWay = record is not null };
+        // Somebody who cannot answer an admin prompt is never stuck with an update being followed.
+        if (record is not null && view.Buttons.Any() && view.Buttons.All(b => b.BringsAdminPrompt)) view = WithWayOut(view);
         if (!facts.InstallerRunning) return view;
 
         // Nothing may be started, ended or removed under Logitech's installer. After a long while there is one way out.
@@ -286,7 +294,14 @@ public sealed class FirmwareFlow(IOptionsPlusPc pc, IOptionsPlusActions actions,
                 : new(T.StopFollowing, FirmwareAction.StopFollowing, T.ConfirmStop),
             Second = null,
             Undo = null,
+            Leave = null,
         };
+    }
+
+    private static FirmwareView WithWayOut(FirmwareView view)
+    {
+        var stop = new FirmwareButton(T.StopFollowing, FirmwareAction.StopFollowing, T.ConfirmStop);
+        return view.Second is null ? view with { Second = stop } : view with { Leave = stop };
     }
 
     /// <param name="now">The step under way, 0 to 3; -1 = none yet, 4 = all done.</param>

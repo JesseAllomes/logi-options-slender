@@ -27,6 +27,10 @@ public class FirmwareFlowTests
         public TaskCompletionSource? Gate;
         public bool FailSave, FailClear;
         public Action<string>? OnCall;
+        /// <summary>Set when an action has been called; holds a read back while it is not set.</summary>
+        public readonly TaskCompletionSource Acted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public ManualResetEventSlim? ReadGate;
+        public int Reads;
         public FirmwareFlow Flow;
 
         public Rig(OptionsPlusFacts facts)
@@ -38,7 +42,13 @@ public class FirmwareFlowTests
 
         public FirmwareFlow Reopen() => Flow = new FirmwareFlow(this, this, this, () => Status, () => Now);
 
-        public OptionsPlusFacts Read() => Facts;
+        public OptionsPlusFacts Read()
+        {
+            Interlocked.Increment(ref Reads);
+            ReadGate?.Wait(TimeSpan.FromSeconds(30));
+            return Facts;
+        }
+
         public FirmwareUpdateRecord? Load() => Record;
 
         public bool Save(FirmwareUpdateRecord r)
@@ -59,6 +69,7 @@ public class FirmwareFlowTests
         {
             Calls.Add(name);
             OnCall?.Invoke(name);
+            Acted.TrySetResult();
             if (Gate is not null) await Gate.Task;
             if (Throws.Contains(name)) throw new InvalidOperationException("boom");
             var result = Results.GetValueOrDefault(name, new ActionResult(ActionOutcome.Ok));
@@ -296,6 +307,7 @@ public class FirmwareFlowTests
         var rig = new Rig(Absent) { Gate = new TaskCompletionSource() };
         rig.Throws.Add("install");
         Task first = rig.Run(A.Start);
+        await rig.Acted.Task.WaitAsync(TimeSpan.FromSeconds(30));
         var busy = rig.View();
         Assert.NotNull(busy.Running);
         Assert.Empty(busy.Buttons);
@@ -309,6 +321,22 @@ public class FirmwareFlowTests
         Assert.Null(after.Running);
         Assert.NotNull(after.Message);
         Assert.Equal(A.CarryOn, after.Main!.Action);
+    }
+
+    [Fact]
+    public async Task A_second_click_while_the_first_still_reads_the_PC_does_nothing()
+    {
+        var rig = new Rig(SwitchedOff) { ReadGate = new ManualResetEventSlim() };
+        // The read is off the caller's thread, so the click comes back while the PC is still being looked at.
+        Task first = rig.Run(A.Start);
+        Assert.False(first.IsCompleted);
+        Assert.NotNull(rig.View().Running);
+        Task second = rig.Run(A.Start);
+        Assert.True(second.IsCompletedSuccessfully);
+        Assert.Empty(rig.Calls);
+        rig.ReadGate.Set();
+        await first;
+        Assert.Equal(["on", "open"], rig.Calls);
     }
 
     // ---- declined, failed, not saved ----
@@ -646,6 +674,50 @@ public class FirmwareFlowTests
         }
     }
 
+    [Theory]
+    [InlineData(true, false, "Switch Options+ off")]
+    [InlineData(false, true, "Remove Logi Options+")]
+    public async Task Undo_that_needs_an_admin_prompt_can_be_left(bool had, bool keep, string main)
+    {
+        var rig = new Rig(SwitchedOff with { ServiceDisabled = false }) { Record = Rec(FirmwareStep.Undoing, had) };
+        var view = rig.View();
+        Assert.Equal(main, view.Main!.Label);
+        Assert.Equal(keep, view.Buttons.Any(b => b.Action == A.Keep));
+        var leave = Assert.Single(view.Buttons, b => b.Action == A.StopFollowing);
+        Assert.False(leave.BringsAdminPrompt);
+        Assert.Equal(FirmwareFlowText.ConfirmStop, leave.ConfirmQuestion);
+        await rig.Run(A.StopFollowing, confirmed: false);
+        Assert.NotNull(rig.Record);
+        await rig.Run(A.StopFollowing);
+        Assert.Null(rig.Record);
+        Assert.Empty(rig.Calls);
+    }
+
+    [Theory]
+    [InlineData(FirmwareStep.Installing, true)]
+    [InlineData(FirmwareStep.Updating, true)]
+    [InlineData(FirmwareStep.Checking, true)]
+    [InlineData(FirmwareStep.Removing, true)]
+    [InlineData(FirmwareStep.Undoing, false)]
+    [InlineData(FirmwareStep.Unknown, true)]
+    public void The_bar_names_the_step_and_carries_the_screens_own_Undo(FirmwareStep step, bool undo)
+    {
+        var view = new Rig(SwitchedOff) { Record = Rec(step) }.View();
+        var bar = FirmwareRows.Bar(view.UnderWay, view)!;
+        Assert.Equal("Firmware update not finished", bar.Title);
+        Assert.Equal(view.Title, bar.Message);
+        Assert.Equal("Carry on", bar.CarryOn);
+        Assert.Equal(undo, bar.Undo is not null);
+        Assert.Same(view.Undo, bar.Undo);
+    }
+
+    [Fact]
+    public void No_record_no_bar()
+    {
+        var view = new Rig(SwitchedOff).View();
+        Assert.Null(FirmwareRows.Bar(view.UnderWay, view));
+    }
+
     // ---- the sweep ----
 
     [Fact]
@@ -677,6 +749,9 @@ public class FirmwareFlowTests
                     if (b.Action is A.Finished or A.Keep or A.Undo or A.Remove or A.RemovePluginService) Assert.True(b.NeedsConfirm, what + b.Action);
                 }
             }
+
+            // While an update is followed, somebody who cannot answer an admin prompt still has a button to press.
+            if (record is not null && view.Buttons.Any()) Assert.True(view.Buttons.Any(b => !b.BringsAdminPrompt), what + " only admin: " + Names(view));
 
             // No click without the yes ends or removes anything while an update may be running.
             if (record?.Step is FirmwareStep.Updating or FirmwareStep.Unknown || facts.Running)

@@ -109,6 +109,9 @@ public sealed class StatusMonitor : IDisposable
         _debounce.Start();
     });
 
+    /// <summary>Reads everything again now; <see cref="Changed"/> is raised only when something differs.</summary>
+    public void Reread() => Refresh(raise: true);
+
     private void Refresh(bool raise = false)
     {
         string? text = ReadText();
@@ -169,14 +172,19 @@ public sealed class StatusMonitor : IDisposable
         }
     }
 
-    /// <summary>Quits Logi Options+ (agent and UI). Returns true when nothing is left running.</summary>
+    /// <summary>
+    /// Quits Logi Options+ (agent and UI), never Logitech's installer or uninstaller. Returns true when the agent is gone.
+    /// </summary>
     public static bool QuitOptionsPlus()
     {
+        string folder = Path.GetDirectoryName(OptionsPlusState.AppPath)!;
         foreach (Process p in Process.GetProcesses())
         {
             try
             {
-                if (p.ProcessName.StartsWith("logioptionsplus", StringComparison.OrdinalIgnoreCase))
+                string name = p.ProcessName;
+                if (name.StartsWith("logioptionsplus", StringComparison.OrdinalIgnoreCase)
+                    && FirmwareRows.QuitMayEnd(name, OptionsPlusPc.ImagePath(p.Id), folder))
                 {
                     p.Kill();
                 }

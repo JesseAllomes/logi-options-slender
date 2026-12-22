@@ -65,7 +65,7 @@ internal sealed class OptionsPlusPc : IOptionsPlusPc
     }
 
     /// <summary>The program a process runs, also for an elevated one; null when Windows will not say.</summary>
-    private static string? ImagePath(int processId)
+    internal static string? ImagePath(int processId)
     {
         nint handle = OpenProcess(QueryLimitedInformation, false, processId);
         if (handle == 0) return null;

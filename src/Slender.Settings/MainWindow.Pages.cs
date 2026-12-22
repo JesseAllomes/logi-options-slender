@@ -16,6 +16,7 @@ public sealed partial class MainWindow
     {
         _pageFnToggle = null;
         _channelChoices = null;
+        DropFirmwarePanels();
         PagePanel.Children.Clear();
         PagePanel.Spacing = 0;
         PagePanel.MaxWidth = 660;
@@ -84,11 +85,11 @@ public sealed partial class MainWindow
         }
     }
 
-    private void AddSection(string text)
+    private void AddSection(string text, Panel? into = null)
     {
         var t = Ui.Text(text, 12, Ui.Muted, Ui.Heading);
         t.Margin = new Thickness(0, 18, 0, 6);
-        PagePanel.Children.Add(t);
+        (into ?? PagePanel).Children.Add(t);
     }
 
     private void AddRow(string title, string? help, FrameworkElement control, Panel? into = null)
@@ -399,6 +400,8 @@ public sealed partial class MainWindow
         BuildOptionsPlusSection();
         BuildHostsSection();
         BuildFirmwareSection();
+        DrawFirmware();
+        _ = RefreshFirmwareAsync();
         BuildBatterySection();
 
         AddSection("ABOUT");
@@ -441,81 +444,6 @@ public sealed partial class MainWindow
         }
     }
 
-    /// <summary>
-    /// Logi Options+ status and the "Squash Options+" button (user 2026-10-20): one admin prompt, then the updater service is
-    /// disabled, its startup entry switched off and every Options+ process ended, so it never loads until Update firmware.
-    /// </summary>
-    private void BuildOptionsPlusSection()
-    {
-        OptionsPlusStatus status = OptionsPlusState.Read();
-        if (status == OptionsPlusStatus.NotInstalled)
-        {
-            return;
-        }
-
-        AddSection("LOGI OPTIONS+");
-        var squash = new Button
-        {
-            Content = status == OptionsPlusStatus.Off ? "Squashed" : "Squash Options+",
-            Style = Ui.Res<Style>("QuietButtonStyle"),
-            IsEnabled = status != OptionsPlusStatus.Off,
-        };
-        AutomationProperties.SetName(squash, "Squash Logi Options+: turn it fully off");
-        squash.Click += async (_, _) =>
-        {
-            squash.IsEnabled = false;
-            try
-            {
-                using Process? p = Process.Start(new ProcessStartInfo("powershell.exe",
-                    "-NoProfile -WindowStyle Hidden -EncodedCommand " + Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(OptionsPlusState.SquashScript)))
-                {
-                    UseShellExecute = true,
-                    Verb = "runas",
-                    WindowStyle = ProcessWindowStyle.Hidden,
-                });
-                if (p is not null)
-                {
-                    await p.WaitForExitAsync();
-                }
-            }
-            catch (System.ComponentModel.Win32Exception e) when (e.NativeErrorCode == 1223)
-            {
-                // The admin prompt was declined: nothing changed.
-            }
-            catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException or InvalidOperationException)
-            {
-                Services.CrashLog.Write(e);
-            }
-
-            if (_page == Page.General)
-            {
-                BuildPage(); // show the new state
-            }
-        };
-        AddRow("Logi Options+", OptionsPlusState.Describe(status), squash);
-    }
-
-    private const string OptionsPlusExe = @"C:\Program Files\LogiOptionsPlus\logioptionsplus.exe";
-
-    /// <summary>
-    /// Run elevated (one prompt) for a firmware update (user 2026-10-20: Options+ must never load except to update). Turns the
-    /// Options+ updater service on, opens Options+ un-elevated through Explorer, waits for its window to close, then turns
-    /// everything off again: service Disabled and every Options+ and plugin process ended, as scripts/Set-OptionsPlus.ps1 -Off.
-    /// </summary>
-    private const string OptionsPlusForFirmwareScript = """
-        $ErrorActionPreference = 'SilentlyContinue'
-        $svc = 'OptionsPlusUpdaterService'
-        Set-Service $svc -StartupType Manual; Start-Service $svc
-        Start-Sleep -Seconds 3
-        Start-Process explorer.exe '"C:\Program Files\LogiOptionsPlus\logioptionsplus.exe"'
-        $deadline = (Get-Date).AddMinutes(3)
-        while (-not (Get-Process logioptionsplus) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 2 }
-        while (Get-Process logioptionsplus) { Start-Sleep -Seconds 3 }
-        Stop-Service $svc -Force; Set-Service $svc -StartupType Disabled
-        'logioptionsplus','logioptionsplus_agent','logioptionsplus_appbroker','logioptionsplus_updater','LogiPluginService',
-        'LogiPluginServiceExt','logi_crashpad_handler','logi_download_assistant' | ForEach-Object { Get-Process $_ | Stop-Process -Force }
-        """;
-
     /// <summary>Read-only Easy-Switch channels per device, as the tray published them (0x1814/0x1815 reads). Nothing is shown when it did not.</summary>
     private void BuildHostsSection()
     {
@@ -537,93 +465,6 @@ public sealed partial class MainWindow
             {
                 AddRow(KeyboardOps.HostRowTitle(host), ControlCatalog.DeviceName(kind), new TextBlock());
             }
-        }
-    }
-
-    /// <summary>One row per device whose firmware version the tray published (status.json). Nothing is shown when it did not.</summary>
-    private void BuildFirmwareSection()
-    {
-        bool any = false;
-        foreach (DeviceKind kind in new[] { DeviceKind.Mouse, DeviceKind.Keyboard })
-        {
-            if (!_status.Firmware.TryGetValue(ControlCatalog.DeviceId(kind), out string? version))
-            {
-                continue;
-            }
-
-            if (!any)
-            {
-                AddSection("FIRMWARE");
-                any = true;
-            }
-
-            var update = new Button { Content = "Update firmware…", Style = Ui.Res<Style>("QuietButtonStyle") };
-            AutomationProperties.SetName(update, $"Update {ControlCatalog.DeviceName(kind)} firmware");
-            update.Click += async (_, _) => await ConfirmFirmwareUpdateAsync();
-            AddRow($"Firmware · {ControlCatalog.DeviceName(kind)}", $"Version {version}", update);
-        }
-    }
-
-    private async Task ConfirmFirmwareUpdateAsync()
-    {
-        var dialog = new ContentDialog
-        {
-            Title = "Update firmware",
-            Content = new TextBlock
-            {
-                Text = "Slender turns Logi Options+ on (one Windows admin prompt) and opens it. Update the firmware there, then close "
-                    + "Options+: it switches fully off again by itself and Slender takes the mouse and keyboard back.",
-                TextWrapping = TextWrapping.Wrap,
-            },
-            PrimaryButtonText = "Continue",
-            CloseButtonText = "Cancel",
-            DefaultButton = ContentDialogButton.Primary,
-            XamlRoot = Root.XamlRoot,
-            RequestedTheme = ElementTheme.Dark,
-        };
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
-        {
-            return;
-        }
-
-        string? failure = null;
-        if (!File.Exists(OptionsPlusExe))
-        {
-            failure = "Logi Options+ isn't installed on this PC, so Slender can't update the firmware. Install Logi Options+ from logitech.com, then try again.";
-        }
-        else
-        {
-            try
-            {
-                using Process? p = Process.Start(new ProcessStartInfo("powershell.exe",
-                    "-NoProfile -WindowStyle Hidden -EncodedCommand " + Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(OptionsPlusForFirmwareScript)))
-                {
-                    UseShellExecute = true,
-                    Verb = "runas", // the service and its startup type need admin
-                    WindowStyle = ProcessWindowStyle.Hidden,
-                });
-            }
-            catch (System.ComponentModel.Win32Exception e) when (e.NativeErrorCode == 1223)
-            {
-                return; // the admin prompt was declined: nothing changed
-            }
-            catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException)
-            {
-                Services.CrashLog.Write(e);
-                failure = "Logi Options+ couldn't be turned on. Run scripts\\Set-OptionsPlus.ps1 -On from the Slender folder instead.";
-            }
-        }
-
-        if (failure is not null)
-        {
-            await new ContentDialog
-            {
-                Title = "Can't open Logi Options+",
-                Content = new TextBlock { Text = failure, TextWrapping = TextWrapping.Wrap },
-                CloseButtonText = "OK",
-                XamlRoot = Root.XamlRoot,
-                RequestedTheme = ElementTheme.Dark,
-            }.ShowAsync();
         }
     }
 
