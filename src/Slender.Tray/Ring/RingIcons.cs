@@ -12,7 +12,7 @@ internal static unsafe class FileIcons
         nint icon = 0;
         try
         {
-            icon = Extract(Slender.Engine.StoreAppPath.Current(path), px); // a Store app's folder moves with every update
+            icon = Extract(path, px);
             if (icon == 0) return null;
             return Rasterise(icon, px);
         }
@@ -188,15 +188,28 @@ internal sealed class RingIconCache : IDisposable
     private readonly RingCanvas _canvas;
     private readonly Dictionary<string, nint> _icons = new(StringComparer.OrdinalIgnoreCase);
 
-    public RingIconCache(RingCanvas canvas) => _canvas = canvas;
+    private readonly Func<string, string?> _resolve;
+
+    public RingIconCache(RingCanvas canvas, Func<string, string?>? resolve = null)
+    {
+        _canvas = canvas;
+        _resolve = resolve ?? (path => Slender.Engine.StoreAppPath.Current(path));
+    }
+
+    /// <summary>The file to read the icon of a saved path from, or null when it is missing.</summary>
+    internal static string? FileFor(string path, Func<string, string?> resolve)
+    {
+        var file = resolve(path); // a Store app's folder moves with every update
+        return file is not null && File.Exists(file) ? file : null;
+    }
 
     /// <summary>The uploaded bitmap for the file's icon, or 0 when it has none.</summary>
     public nint Get(string path, int px)
     {
         if (_icons.TryGetValue(path, out var cached)) return cached;
         nint bitmap = 0;
-        if (!File.Exists(path)) { _icons[path] = 0; return 0; } // a missing local file is probed once
-        if (FileIcons.Load(path, px) is { } pixels) bitmap = _canvas.CreateBitmap(px, px, pixels);
+        if (FileFor(path, _resolve) is not { } file) { _icons[path] = 0; return 0; } // a missing local file is probed once
+        if (FileIcons.Load(file, px) is { } pixels) bitmap = _canvas.CreateBitmap(px, px, pixels);
         _icons[path] = bitmap;
         return bitmap;
     }

@@ -52,9 +52,12 @@ internal interface IRingCommandChannel : IDisposable
 /// <c>answer</c> or <c>reject</c>. No pipe means <c>off</c> to the client, so the extension stops polling. A command not yet fetched
 /// when the ring stops is dropped after <c>graceMs</c>, so it can never answer a later call.
 /// </summary>
-internal sealed class RingCommandServer(string pipeName = RingCommandPipe.PipeName, int graceMs = 3000) : IRingCommandChannel
+internal sealed class RingCommandServer(string pipeName = RingCommandPipe.PipeName, int graceMs = 3000, Func<long>? clock = null) : IRingCommandChannel
 {
     private const int LifeMs = 100_000;
+    private const int PressLifeMs = 5000; // the page polls once a second; an older press was for a call that is gone
+    private readonly Func<long> _clock = clock ?? (() => Environment.TickCount64);
+    private long _offeredAt;
     private readonly object _gate = new();
     private CancellationTokenSource? _cts; // null = idle
     private string _state = RingCommandPipe.None;
@@ -83,7 +86,11 @@ internal sealed class RingCommandServer(string pipeName = RingCommandPipe.PipeNa
     {
         lock (_gate)
         {
-            if (_cts is not null && !_stopped) _state = command == RingCommand.Answer ? RingCommandPipe.Answer : RingCommandPipe.Reject;
+            if (_cts is not null && !_stopped)
+            {
+                _state = command == RingCommand.Answer ? RingCommandPipe.Answer : RingCommandPipe.Reject;
+                _offeredAt = _clock();
+            }
         }
     }
 
@@ -117,6 +124,7 @@ internal sealed class RingCommandServer(string pipeName = RingCommandPipe.PipeNa
                 lock (_gate)
                 {
                     if (_cts != cts) break; // the state now belongs to a newer ring's server
+                    if (_state != RingCommandPipe.None && _clock() - _offeredAt > PressLifeMs) _state = RingCommandPipe.None;
                     state = _state;
                 }
                 await pipe.WriteAsync(Encoding.ASCII.GetBytes(state + "\n"), cts.Token).ConfigureAwait(false);

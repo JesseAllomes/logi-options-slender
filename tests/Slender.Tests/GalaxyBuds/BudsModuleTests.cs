@@ -828,4 +828,33 @@ public sealed class BudsModuleTests
         Assert.Equal(1, disposed);
         Assert.True(finished);
     }
+
+    [Fact]
+    public void No_paired_buds_never_ask_windows_and_never_dial()
+    {
+        _address = null;
+        int asked = 0;
+        var m = Make(_ => { asked++; return true; });
+        m.Start();
+        Settle(m);
+        Assert.Empty(DialMinutes(m, 5));
+        Assert.Equal(0, _transport.Creates);
+        Assert.Equal(0, asked);
+        Assert.Equal(1, _time.ArmedTimers);
+        m.Stop();
+        Assert.Equal(0, _time.ArmedTimers);
+        Assert.False(m.HasTimers);
+    }
+
+    [Fact]
+    public void Nothing_found_means_not_connected_only_with_a_radio()
+    {
+        int asked = 0;
+        bool Radio() { asked++; return true; }
+        Assert.False(BudsConnection.WhenNothingFound(259, Radio));
+        Assert.Null(BudsConnection.WhenNothingFound(259, () => false));
+        asked = 0;
+        Assert.Null(BudsConnection.WhenNothingFound(87, Radio));
+        Assert.Equal(0, asked);
+    }
 }

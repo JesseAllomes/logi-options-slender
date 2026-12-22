@@ -57,7 +57,7 @@ public static unsafe partial class BudsConnection
         var info = new DeviceInfo { Size = (uint)sizeof(DeviceInfo) };
         nint find = BluetoothFindFirstDevice(&search, &info);
         if (find == 0)
-            return Marshal.GetLastPInvokeError() == ErrorNoMoreItems && HasRadio() ? false : null;
+            return WhenNothingFound(Marshal.GetLastPInvokeError(), HasRadio);
         try
         {
             do
@@ -74,6 +74,9 @@ public static unsafe partial class BudsConnection
             BluetoothFindDeviceClose(find);
         }
     }
+
+    /// <summary>Nothing found: "not connected" only when the list simply ended and there is a radio; otherwise Windows could not be asked.</summary>
+    internal static bool? WhenNothingFound(int error, Func<bool> hasRadio) => error == ErrorNoMoreItems && hasRadio() ? false : null;
 
     /// <summary>"Nothing found" is only an answer when there is a radio to have connected it.</summary>
     private static bool HasRadio()

@@ -221,4 +221,20 @@ public class RingAlwaysOnTests
         server.Arm();
         Assert.Equal(RingCommandPipe.None, Reply(name));
     }
+
+    [Fact]
+    public void A_press_nobody_fetched_in_five_seconds_is_dropped()
+    {
+        string name = PipeName();
+        long now = 0;
+        using var server = new RingCommandServer(name, clock: () => now);
+        server.Arm();
+        server.Offer(RingCommand.Answer);
+        now += 5001;
+        server.Arm(); // the ring stop was lost: the next call arrives as the same ring
+        Assert.Equal(RingCommandPipe.None, Reply(name));
+        server.Offer(RingCommand.Reject);
+        now += 4999;
+        Assert.Equal(RingCommandPipe.Reject, Reply(name));
+    }
 }

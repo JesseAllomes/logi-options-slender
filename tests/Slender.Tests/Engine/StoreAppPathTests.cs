@@ -88,6 +88,15 @@ public class StoreAppPathTests
     }
 
     [Fact]
+    public void A_macro_launch_opens_the_resolved_path()
+    {
+        var shell = new FakeShell();
+        var input = new Slender.Engine.Macros.WindowsMacroInput(shell, resolve: t => t == "app" ? "app.new" : t);
+        input.Launch("app", "-x");
+        Assert.Equal([("app.new", (string?)"-x")], shell.Opened);
+    }
+
+    [Fact]
     public void Windows_lists_the_packages_of_a_family()
     {
         var found = StoreAppPath.Installed("Microsoft.Windows.ShellExperienceHost_cw5n1h2txyewy"); // part of every Windows desktop
