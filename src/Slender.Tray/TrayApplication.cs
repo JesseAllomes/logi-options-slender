@@ -214,11 +214,11 @@ public sealed class TrayApplication : IDisposable
             _watcher.Changed += OnConfigFileChanged;
         }
 
+        CheckForUnfinishedFirmwareUpdate(); // before the guard: its notice takes the place of the pause balloon
         EvaluateGuard();
         _status.PublishNow();
         AddIcon();
         ShowDueNotice();
-        CheckForUnfinishedFirmwareUpdate();
         if (_guard is not null)
         {
             StartTimer(TimerGuard, GuardIntervalMs); // for the life of the tray: Options+ can start at any time
@@ -1125,21 +1125,24 @@ public sealed class TrayApplication : IDisposable
     private void CheckForUnfinishedFirmwareUpdate()
     {
         if (_firmwareUpdate is not { } store) return;
+        _notices.CheckBegun();
         _ = Task.Run(() =>
         {
+            bool unfinished = false;
             try
             {
-                if (!FirmwareNotice.IsUnfinished(store.Load(), () => FirmwareNotice.OptionsPlusInstalled(), () => OptionsPlusProbe.IsRunning())) return;
-                Post(() =>
-                {
-                    _notices.UnfinishedFound();
-                    ShowDueNotice();
-                });
+                unfinished = FirmwareNotice.IsUnfinished(store.Load(), () => FirmwareNotice.OptionsPlusInstalled(), () => OptionsPlusProbe.IsRunning());
             }
             catch (Exception e)
             {
                 _log.Error("firmware update check failed", e);
             }
+
+            Post(() =>
+            {
+                _notices.CheckEnded(unfinished); // always, or no pause balloon would ever show
+                ShowDueNotice();
+            });
         });
     }
 

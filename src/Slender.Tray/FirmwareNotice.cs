@@ -24,42 +24,42 @@ internal static class FirmwareNotice
 }
 
 /// <summary>
-/// The balloons about Options+: one per pause, and at start one for an unfinished firmware update, never both at start:
-/// whichever is ready first. Each waits for the tray icon. UI thread only.
+/// The balloons about Options+: one per pause, and at start one for an unfinished firmware update, which takes the place of the
+/// pause balloon. While the look for a record is under way (CheckBegun to CheckEnded) nothing shows. Each waits for the tray
+/// icon. UI thread only.
 /// </summary>
 internal struct StartNotices
 {
     private PauseNotice _pause;
-    private bool _pauseDue, _pauseShown, _unfinishedDue, _unfinishedReady;
+    private bool _checking, _unfinishedDue, _unfinishedFound;
 
     public void PausedChanged(bool paused, bool atStart)
     {
-        if (paused && atStart && _unfinishedReady) return;
-        _pauseDue = paused;
+        if (paused && atStart && _unfinishedFound) return;
         _pause.PausedChanged(paused);
     }
 
-    public void UnfinishedFound()
+    public void CheckBegun() => _checking = true;
+
+    public void CheckEnded(bool unfinished)
     {
-        if (_pauseDue || _pauseShown) return;
-        _unfinishedDue = _unfinishedReady = true;
+        _checking = false;
+        _unfinishedDue = _unfinishedFound = unfinished;
     }
 
     /// <summary>The balloon to show now, or null. recordExists is asked only when the pause balloon is about to show.</summary>
     public (string Title, string Text)? Take(bool iconAdded, Func<bool> recordExists)
     {
-        if (!iconAdded) return null;
+        if (!iconAdded || _checking) return null;
         if (_unfinishedDue)
         {
             _unfinishedDue = false;
-            _pauseDue = false;
             _pause.PausedChanged(false);
             return (TrayText.FirmwareUnfinishedTitle, TrayText.FirmwareUnfinishedBalloon);
         }
 
-        if (!_pause.Take(true)) return null;
-        _pauseDue = false;
-        _pauseShown = true;
-        return (TrayText.OptionsPlusBalloonTitle, recordExists() ? TrayText.OptionsPlusFirmwareBalloon : TrayText.OptionsPlusBalloon);
+        return _pause.Take(true)
+            ? (TrayText.OptionsPlusBalloonTitle, recordExists() ? TrayText.OptionsPlusFirmwareBalloon : TrayText.OptionsPlusBalloon)
+            : null;
     }
 }

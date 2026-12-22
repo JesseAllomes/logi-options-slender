@@ -59,7 +59,7 @@ public sealed class FirmwareNoticeTests : IDisposable
 
         Assert.Equal(GuardChange.Started, guard.Evaluate());
         Assert.True(FirmwareNotice.IsUnfinished(store.Load(), () => true, () => false));
-        notices.UnfinishedFound();
+        notices.CheckEnded(unfinished: true);
         Assert.NotNull(notices.Take(true, () => true));
 
         Assert.Equal(GuardChange.None, guard.Evaluate());
@@ -95,7 +95,7 @@ public sealed class FirmwareNoticeTests : IDisposable
     public void The_unfinished_notice_waits_for_the_icon_and_shows_once()
     {
         var n = new StartNotices();
-        n.UnfinishedFound();
+        n.CheckEnded(unfinished: true);
         Assert.Null(n.Take(false, () => true));
         Assert.Equal(Unfinished, n.Take(true, () => true));
         Assert.Null(n.Take(true, () => true));
@@ -105,7 +105,7 @@ public sealed class FirmwareNoticeTests : IDisposable
     public void Ready_first_it_takes_the_place_of_the_start_pause_balloon()
     {
         var n = new StartNotices();
-        n.UnfinishedFound();
+        n.CheckEnded(unfinished: true);
         Assert.Equal(Unfinished, n.Take(true, () => true));
         n.PausedChanged(true, atStart: true);
         Assert.Null(n.Take(true, () => true));
@@ -118,25 +118,27 @@ public sealed class FirmwareNoticeTests : IDisposable
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public void Both_waiting_for_the_icon_only_the_first_ready_shows(bool pauseFirst)
+    public void At_start_the_unfinished_notice_takes_the_place_of_the_pause_balloon_in_either_order(bool pauseFirst)
     {
         var n = new StartNotices();
-        if (pauseFirst) { n.PausedChanged(true, atStart: true); n.UnfinishedFound(); }
-        else { n.UnfinishedFound(); n.PausedChanged(true, atStart: true); }
+        n.CheckBegun();
+        if (pauseFirst) { n.PausedChanged(true, atStart: true); Assert.Null(n.Take(true, () => true)); n.CheckEnded(unfinished: true); }
+        else { n.CheckEnded(unfinished: true); n.PausedChanged(true, atStart: true); }
 
-        var shown = n.Take(true, () => true);
-        Assert.Equal(pauseFirst ? TrayText.OptionsPlusFirmwareBalloon : TrayText.FirmwareUnfinishedBalloon, shown!.Value.Text);
+        Assert.Equal(Unfinished, n.Take(true, () => true));
         Assert.Null(n.Take(true, () => true));
     }
 
     [Fact]
-    public void After_the_pause_balloon_the_unfinished_notice_is_dropped()
+    public void Nothing_unfinished_the_pause_balloon_shows_once_the_check_has_ended()
     {
         var n = new StartNotices();
+        n.CheckBegun();
         n.PausedChanged(true, atStart: true);
-        Assert.NotNull(n.Take(true, () => true));
-        n.UnfinishedFound();
-        Assert.Null(n.Take(true, () => true));
+        Assert.Null(n.Take(true, () => false));
+        n.CheckEnded(unfinished: false);
+        Assert.Equal((TrayText.OptionsPlusBalloonTitle, TrayText.OptionsPlusBalloon), n.Take(true, () => false));
+        Assert.Null(n.Take(true, () => false));
     }
 
     [Fact]
