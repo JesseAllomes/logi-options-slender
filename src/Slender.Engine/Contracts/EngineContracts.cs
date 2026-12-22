@@ -609,6 +609,12 @@ public sealed record DeviceState(string Id, string Name, bool Connected, int? Ba
     public int? HapticStrength { get; init; }
     /// <summary>Running firmware, e.g. "RBM 27.03.0019" (0x0003 reads); null when not read yet.</summary>
     public string? Firmware { get; init; }
+    /// <summary>When <see cref="Firmware"/> was last read from the device by this tray run; null when it has not been.</summary>
+    public DateTimeOffset? FirmwareReadAt { get; init; }
+    /// <summary>When Slender first saw this version; an update date only when <see cref="FirmwarePrevious"/> is set.</summary>
+    public DateTimeOffset? FirmwareSince { get; init; }
+    /// <summary>The version seen before this one; null when no change has been seen.</summary>
+    public string? FirmwarePrevious { get; init; }
 
     /// <summary>Easy-Switch channel (0-2) the keyboard is on, when it could be told; null when unknown or not a keyboard.</summary>
     public int? Channel { get; init; }
@@ -694,6 +700,7 @@ public sealed record HostState(int Index, string? Name, bool Paired, bool Curren
 /// Device ids: "mx-master-4", "ergo-k860". The update fields are null/false when the tray has no update information
 /// (older tray, or not an installed copy): CurrentVersion is the running version, AvailableVersion a newer one that was
 /// found (downloading until UpdateReady), UpdateReady true once it is downloaded and "Restart and update" will apply it.
+/// PausedForOptionsPlus is true once the tray has really let go of the devices for Options+; OptionsPlusRunning only says it is there.
 /// </summary>
 public sealed record SlenderStatus(
     IReadOnlyList<DeviceState> Devices,
@@ -704,7 +711,8 @@ public sealed record SlenderStatus(
     string? AvailableVersion = null,
     bool UpdateReady = false,
     DateTimeOffset? LastRingSignal = null,
-    string? LastRingSource = null);
+    string? LastRingSource = null,
+    bool PausedForOptionsPlus = false);
 
 /// <summary>
 /// How the settings app asks the tray to do update work: it posts these registered window messages (RegisterWindowMessage)

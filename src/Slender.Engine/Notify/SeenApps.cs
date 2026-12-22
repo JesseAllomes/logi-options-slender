@@ -1,4 +1,5 @@
 using System.Globalization;
+using Slender.Engine.Config;
 
 namespace Slender.Engine;
 
@@ -21,6 +22,9 @@ public sealed class SeenAppsStore(string stateDirectory, ILog? log = null)
     private readonly object _gate = new();
 
     public string Path => System.IO.Path.Combine(stateDirectory, FileName);
+
+    /// <summary>The pause between tries at a held file (tests replace it).</summary>
+    internal Action<int> Wait { get; init; } = Thread.Sleep;
 
     /// <summary>Reads the file; every line that is not four fields with a usable name and numbers is skipped.</summary>
     public static List<SeenApp> Read(string stateDirectory)
@@ -71,14 +75,15 @@ public sealed class SeenAppsStore(string stateDirectory, ILog? log = null)
         lock (_gate) return _apps.ToArray();
     }
 
+    // A scanner can hold the file for a moment, and a save refused then is lost until the next notification. So it is tried
+    // again; this is the notification listener's thread, so the waits add up to 150 ms at most (RetryingFile).
     private void Save()
     {
         try
         {
             Directory.CreateDirectory(stateDirectory);
-            string temp = Path + ".tmp";
-            File.WriteAllLines(temp, _apps.Select(a => string.Join('\t', a.Name.Replace('\t', ' '), a.FirstTicks, a.LastTicks, a.Count)));
-            File.Move(temp, Path, overwrite: true);
+            RetryingFile.Replace(Path, temp =>
+                File.WriteAllLines(temp, _apps.Select(a => string.Join('\t', a.Name.Replace('\t', ' '), a.FirstTicks, a.LastTicks, a.Count))), Wait);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {

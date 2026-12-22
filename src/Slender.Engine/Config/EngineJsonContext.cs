@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using Slender.Engine.Firmware;
 
 namespace Slender.Engine.Config;
 
@@ -20,5 +21,14 @@ internal sealed partial class ConfigJsonContext : JsonSerializerContext
     DefaultIgnoreCondition = JsonIgnoreCondition.Never)]
 [JsonSerializable(typeof(SlenderStatus))]
 internal sealed partial class StatusJsonContext : JsonSerializerContext
+{
+}
+
+/// <summary>Source-generated JSON metadata for firmware-update.json.</summary>
+[JsonSourceGenerationOptions(
+    WriteIndented = true,
+    PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
+[JsonSerializable(typeof(FirmwareUpdateDto))]
+internal sealed partial class FirmwareJsonContext : JsonSerializerContext
 {
 }
