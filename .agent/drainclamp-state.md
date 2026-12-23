@@ -1,4 +1,4 @@
-<!-- drainclamp-build: state; schema=1; generation=286 -->
+<!-- drainclamp-build: state; schema=1; generation=287 -->
 # DrainClamp state
 
 <!-- DC:ARCH -->
@@ -169,7 +169,6 @@ Weekly firmware look (user 2026-12-23; replaces the line on the firmware release
 <!-- /DC:VERIFY -->
 
 <!-- DC:LOG -->
-- 2026-12-22T20:29:46+00:00 04caa8f3 m70 closed: Slender stands down for Options+ within a second of it touching a device and leaves what it set; Buds dialled only when Windows says connected; Store app buttons, icons and macros survive updates; ring log lines; mouse answer with the headset base as ring source. Gate 6 R18 and R19 REVIEW-PASS, 2803 tests pass. Next: PR, merge, release 1.1.61, then m72
 - 2026-12-22T20:59:03+00:00 fe2d57ed m70 merged as PR #2 (627697c, 2026-12-23) and 1.1.61 released from it (v1.1.61, 2026-12-22T20:42Z); the installed tray still runs 1.1.60 with 1.1.61 offered. m72 started on branch m72-firmware-updates
 - 2026-12-22T20:59:04+00:00 69ed578b m72 facts read on the PC: Options+ 3.10.1050079 is installed, its service Stopped and Disabled; the registered uninstaller is logioptionsplus_updater.exe --uninstall --full --shadow with no silent entry; winget Logitech.OptionsPlus installs with /quiet, asks for admin itself, and its unversioned download makes a hash mismatch likely after a Logitech release; Options+ installs the plug-in service from its own depot. The old Update firmware script force-ends Options+ when its window closes, which could hit a running firmware update
 - 2026-12-22T21:02:21+00:00 63d7c912 m72 plan read by the coordinator (2026-12-23, within limits) and approved on the user's words "You have full control over all non destructive decisions"; five additions put in first (an outside updater at step 2, battery warning, reopening mid-install, uninstall path check, one Settings window). Next c1
@@ -189,4 +188,5 @@ Weekly firmware look (user 2026-12-23; replaces the line on the firmware release
 - 2026-12-23T16:31:30+00:00 2fde041b m75: R33 closed, four fixes re-checked, sync proved to start again by itself after a restore; 3,387 tests pass. R35 on the test files is open: r229 and r231 to fix
 - 2026-12-23T16:49:48+00:00 ba774be3 m75: a settings restore that cannot finish at start never lets defaults replace the settings, a dropped mouse hook is back within a minute, tray clicks wait for newer settings; R33, R35, R36 passed, 3,389 tests
 - 2026-12-23T23:24:24+00:00 dafc5399 m76 opened on branch m76-screen-faults for 1.1.66: the two faults of the screen test; small, no plan needed (coordinator, 24 Dec 2026, 'Read, within limits')
+- 2026-12-23T23:27:43+00:00 aca0bdcd m76 c1 built and committed on m76-screen-faults: messages about the mouse or keyboard (not connected, battery low) only on that device's page; names for the changed-keys cards and the open-apps list; 3,392 tests pass. Next: Gate 6 over every changed file, PR, release 1.1.66
 <!-- /DC:LOG -->
