@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Slender.Engine.Config;
 
 namespace Slender.Settings.Logic;
 
@@ -38,29 +39,33 @@ public sealed class UiState
     /// <summary>Unused since the Advanced expander was replaced by My patterns; kept so old ui.json files still load.</summary>
     public bool HapticsAdvancedOpen { get; set; }
 
+    private bool _unread; // the file was there and could not be read: these defaults must not be saved over it
+
     public static UiState Load(string path)
     {
         try
         {
-            if (File.Exists(path))
+            UiState? s = JsonSerializer.Deserialize<UiState>(RetryingFile.Run(() => File.ReadAllText(path)));
+            if (s is not null)
             {
-                UiState? s = JsonSerializer.Deserialize<UiState>(File.ReadAllText(path));
-                if (s is not null)
+                s.Width = Math.Clamp(s.Width, MinWidth, 4000);
+                s.Height = Math.Clamp(s.Height, MinHeight, 3000);
+                s.HiddenShortcuts ??= [];
+                if (s.SizeVersion < 2)
                 {
-                    s.Width = Math.Clamp(s.Width, MinWidth, 4000);
-                    s.Height = Math.Clamp(s.Height, MinHeight, 3000);
-                    if (s.SizeVersion < 2)
-                    {
-                        s.Height = Math.Max(s.Height, DefaultHeight); // files from before the taller default grow once
-                        s.SizeVersion = 2;
-                    }
-                    return s;
+                    s.Height = Math.Max(s.Height, DefaultHeight); // files from before the taller default grow once
+                    s.SizeVersion = 2;
                 }
+                return s;
             }
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException or JsonException)
         {
             // Fall through to defaults.
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return new UiState { _unread = true };
         }
 
         return new UiState();
@@ -68,11 +73,13 @@ public sealed class UiState
 
     public void Save(string path)
     {
+        if (_unread) return;
         SizeVersion = 2; // whatever is saved now is the user's own size
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            File.WriteAllText(path, JsonSerializer.Serialize(this));
+            string json = JsonSerializer.Serialize(this);
+            RetryingFile.Replace(path, temp => File.WriteAllText(temp, json));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {

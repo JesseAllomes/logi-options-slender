@@ -24,6 +24,9 @@ public sealed class BuzzServer : IDisposable
         _log = log ?? NullLog.Instance;
     }
 
+    /// <summary>A 3CX page loaded and its extension said so. Raised on a pipe thread; nothing is played.</summary>
+    public event Action<ExtensionHello>? ExtensionSeen;
+
     public void Start() => _loop ??= Task.Run(() => RunAsync(_cts.Token));
 
     private async Task RunAsync(CancellationToken ct)
@@ -84,9 +87,10 @@ public sealed class BuzzServer : IDisposable
     internal void Handle(string? line)
     {
         if (BuzzProtocol.Parse(line) is not { } request) return;
-        if (request.Ring is null && request.RingResult is null && !_limiter.TryAcquire()) return; // a ring stop must never lose to the rate limit
+        if (request.Ring is null && request.RingResult is null && request.Hello is null && !_limiter.TryAcquire()) return; // a ring stop must never lose to the rate limit, nor a "here", which is said once and plays nothing
         if (request.Ring is { } ring) _engine.SignalRing(ring);
         else if (request.RingResult is { } result) _engine.NoteRingResult(result);
+        else if (request.Hello is { } hello) ExtensionSeen?.Invoke(hello); // before the alert below: it has no name and must not buzz
         else if (request.TestCue is { } test) _engine.PlayCue(test);
         else _engine.PlayAlert(request.Name);
     }

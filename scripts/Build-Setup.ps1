@@ -10,8 +10,9 @@
   Updates ship through GitHub Releases on the public repo: the script downloads the latest release as the delta base,
   bakes the repo URL in as the tray's update source, packs, and publishes release v<Version>. The GitHub token comes from
   `gh auth token` at run time and is never written anywhere. HEAD must be committed and pushed first, so every release
-  matches a commit on GitHub. After publishing, ReleaseNotice.ps1 puts the listen ticket (notify.json) on the release and
-  announces it, so running copies check within seconds; otherwise they find it within 15 minutes, or on "Check for updates".
+  matches a commit on GitHub. Nothing is packed if a file carries this PC's user name or a local path
+  (Test-NoLocalPath.ps1; the .pdb files of the native programs are full of such paths and are not shipped). After publishing,
+  ReleaseNotice.ps1 puts the listen ticket (notify.json) on the release and announces it, so running copies check within seconds; otherwise they find it within 15 minutes, or on "Check for updates".
   A notice that fails is only a warning.
 .PARAMETER Version
   Package version (semver). Default: the next patch above the newest version in artifacts\releases after the download.
@@ -35,8 +36,9 @@ $Staging      = Join-Path $Artifacts 'staging'
 $Releases     = Join-Path $Artifacts 'releases'
 $PackId       = 'SlenderApp'   # install folder name; kept apart from %LOCALAPPDATA%\Slender (status, logs, sync state)
 $RepoUrl      = 'https://github.com/JesseAllomes/logi-options-slender'
+$PathGuard    = Join-Path $PSScriptRoot 'Test-NoLocalPath.ps1'
 
-foreach ($p in $TrayProj, $SettingsProj, $Icon) {
+foreach ($p in $TrayProj, $SettingsProj, $Icon, $PathGuard) {
     if (-not (Test-Path -LiteralPath $p)) { throw "Missing: $p" }
 }
 if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) { throw 'dotnet SDK not found on PATH.' }
@@ -111,6 +113,9 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Excel add-in build failed ($LASTEXITCODE)." }
     $xll = Join-Path $RepoRoot 'src\Slender.ExcelAddin\bin\Release\net10.0-windows\publish\Slender.ExcelAddin64-packed.xll'
     if (-not (Test-Path -LiteralPath $xll)) { throw 'The Excel add-in build did not produce Slender.ExcelAddin64-packed.xll.' }
+    # Packing compresses the add-in's DLLs, which hides their text: check them while they are still unpacked.
+    & $PathGuard -Folder (Join-Path $RepoRoot 'src\Slender.ExcelAddin\bin\Release\net10.0-windows')
+    if ($LASTEXITCODE -ne 0) { throw 'The Excel add-in carries a local name or path (listed above).' }
     New-Item -ItemType Directory -Force -Path (Join-Path $Staging 'ExcelAddin') | Out-Null
     Copy-Item -LiteralPath $xll -Destination (Join-Path $Staging 'ExcelAddin\Slender.ExcelAddin64-packed.xll') -Force
 
@@ -121,6 +126,14 @@ try {
     # The sign-in setup steps, opened by the settings app's "How to set it up" button.
     New-Item -ItemType Directory -Force -Path (Join-Path $Staging 'docs') | Out-Null
     Copy-Item -LiteralPath (Join-Path $RepoRoot 'docs\sync.md') -Destination (Join-Path $Staging 'docs\sync.md') -Force
+
+    # The native programs' debug files are full of build paths, so they are not shipped. The managed ones hold mapped names only and stay:
+    # they give the settings app's crash log its line numbers.
+    foreach ($exe in 'Slender.Tray', 'Slender.Buzz', 'Slender.RingerHost') { Remove-Item -LiteralPath (Join-Path $Staging "$exe.pdb") -Force -ErrorAction SilentlyContinue }
+    # A -LocalOnly build bakes the local releases folder into the tray on purpose; a real release is allowed nothing.
+    $allow = if ($LocalOnly) { @{ Allow = $Releases } } else { @{} }
+    & $PathGuard -Folder $Staging @allow
+    if ($LASTEXITCODE -ne 0) { throw 'A staged file carries a local name or path (listed above): nothing was packed.' }
 
     & dotnet vpk pack `
         --packId $PackId `

@@ -1,10 +1,55 @@
 using Slender.Engine;
+using Slender.Engine.Config;
 using Slender.Tray;
 
 namespace Slender.Tests.Tray;
 
 public sealed class TrayStateTests
 {
+    [Fact]
+    public void A_file_damaged_while_running_keeps_the_running_settings_through_a_restart()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "slender-tests", Guid.NewGuid().ToString("N"));
+        try
+        {
+            var store = new JsonConfigStore(dir);
+            store.Save(SlenderConfig.Default with { LaunchAtLogin = true });
+            SlenderConfig running = store.Load();
+            File.Delete(store.LastGoodPath); // no copy: the running settings are all there is
+            using var watcher = new ConfigFileWatcher(store);
+            watcher.PutAside += (_, _) => store.Save(running); // as the tray does
+            File.WriteAllText(store.FilePath, "{ half");
+
+            watcher.CheckNow();
+
+            Assert.Equal(new ConfigNotice(PutBack: true, Newer: false), store.TakeNotice());
+            var next = new JsonConfigStore(dir);
+            Assert.True(next.Load().LaunchAtLogin);
+            Assert.Null(next.TakeNotice());
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public void The_settings_notice_gives_the_right_reason_and_fits_a_balloon(bool putBack, bool newer)
+    {
+        string text = new ConfigNotice(putBack, newer).Message;
+
+        Assert.InRange(text.Length, 1, 255);
+        Assert.Equal(newer, text.Contains("newer version"));
+        Assert.Equal(!newer, text.Contains("damaged"));
+        Assert.Equal(putBack, text.Contains("put back"));
+        Assert.Equal(!putBack, text.Contains("default settings"));
+        Assert.Contains("A copy was kept", text);
+    }
+
     [Fact]
     public void Status_includes_keyboard_connection_and_battery()
     {

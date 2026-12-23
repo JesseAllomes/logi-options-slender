@@ -22,7 +22,8 @@ public static class FirmwareRows
     public const string ReleaseNotesTitle = "Release notes";
     public const string ReleaseNotesText = "MX Master 4. Logitech has no such page for the ERGO K860 that we could find.";
     public const string ReleaseNotesButton = "Release notes";
-    public const string ReleaseNotesUrl = "https://support.logi.com/hc/articles/34173840299031-MX-Master-4-Firmware-Release-Notes";
+    public const string PageSwitchTitle = "Check Logitech's page for new firmware";
+    public const string PageSwitchText = "Once a week, MX Master 4 only. Asks support.logi.com and sends nothing about you or your devices.";
     public const string AdminNote = "Windows asks for admin permission first.";
     public const string Reading = "Reading this PC";
     public const string BarTitle = "Firmware update not finished";
@@ -51,6 +52,26 @@ public static class FirmwareRows
         }
 
         return rows;
+    }
+
+    /// <summary>
+    /// The line under the switch while it is on. <paramref name="installed"/> is the mouse's version as the device reports it. A
+    /// failed look and a newest release over a year old say "Couldn't check"; it never says up to date.
+    /// </summary>
+    public static string PageLine(FirmwarePageStatus? page, string? installed, DateTimeOffset now, TimeZoneInfo zone)
+    {
+        bool stale = page?.ReleasedOn is { } on && FirmwarePage.IsStale(on, now);
+        if ((page?.FailingSince ?? (stale ? page?.LastRead : null)) is { } since)
+        {
+            return $"Couldn't check since {Day(since)}. Use {ReleaseNotesButton}.";
+        }
+
+        if (page is not { LastRead: { } read, Version: { } version, ReleasedOn: { } released }) return "First look within the hour.";
+        return FirmwarePage.IsNewer(version, installed) == true
+            ? $"Version {version} is out. You have {FirmwareText.Friendly(installed)}."
+            : $"Logitech's page lists {version} (released {released.ToString("d MMM yyyy", CultureInfo.InvariantCulture)}), looked at {Day(read)}.";
+
+        string Day(DateTimeOffset at) => TimeZoneInfo.ConvertTime(at, zone).ToString("d MMM", CultureInfo.InvariantCulture);
     }
 
     public static string StepMark(FirmwareStepState state) => state switch

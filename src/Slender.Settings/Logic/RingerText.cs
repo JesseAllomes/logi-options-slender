@@ -22,6 +22,19 @@ public static class RingerText
         return $"Last ring signal: {time} ({source switch { "notification" => "notification", "base" => "headset base", _ => "headset" }})";
     }
 
+    /// <summary>
+    /// When the Edge extension last said it was on a 3CX page, and what to do about an old version or a page without a ringing headset.
+    /// <paramref name="shipped"/> is the version this Slender ships (null = unknown, so nothing is said about reloading).
+    /// </summary>
+    public static string Extension(DateTimeOffset? seen, string? version, bool? headset, string? shipped)
+    {
+        if (seen is not { } at) return "Edge extension: not seen yet. Reload the 3CX tab; if this stays, reload the extension in edge://extensions first.";
+        string text = $"Edge extension: last seen {at.ToLocalTime().ToString("d MMM, h:mm tt", CultureInfo.InvariantCulture)} (version {version})";
+        if (shipped is not null && version != shipped) text += "\nReload it in Edge: edge://extensions, Reload, then reload the 3CX tab.";
+        if (headset == false) text += "\nEdge hasn't given the 3CX page a headset that can ring, so from that page only notifications can start the buzz.";
+        return text;
+    }
+
     public const string SourceHelp = "The headset base works with any phone app and needs no setup. 3CX in Edge needs the extension set up below.";
 
     /// <summary>The three choices for what starts the buzz, in RingSource order of the picker: base, Edge extension, either.</summary>

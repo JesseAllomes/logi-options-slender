@@ -1,12 +1,13 @@
 using System.Globalization;
+using Slender.Engine.Config;
 
 namespace Slender.Engine.Devices;
 
 /// <summary>
 /// The devices that have ever been installed on this computer, kept in known-devices.txt in the state folder (one line per
 /// device: id TAB firstSeenUtcTicks TAB lastSeenUtcTicks). A device not listed here stays hidden in the app. A missing or damaged
-/// file reads as empty or loses only the bad lines; IO errors are logged and swallowed so the tray never fails on it. The tray is
-/// the only writer.
+/// file reads as empty or loses only the bad lines; IO errors are logged and swallowed so the tray never fails on it. A file that
+/// is there but cannot be read is not written over: it is read again at the next change and merged. The tray is the only writer.
 /// </summary>
 public sealed class KnownDeviceStore(string stateDirectory, ILog? log = null)
 {
@@ -14,19 +15,28 @@ public sealed class KnownDeviceStore(string stateDirectory, ILog? log = null)
     public const int MaxIdLength = 64;
 
     private readonly Dictionary<string, (DateTimeOffset First, DateTimeOffset Last)> _map = [];
+    private readonly HashSet<string> _removed = []; // forgotten while the file was unread: the merge must not bring them back
+    private bool _merged; // the file's devices are in _map, so _map may be written over it
     private readonly object _gate = new();
 
     public string Path => System.IO.Path.Combine(stateDirectory, FileName);
 
+    /// <summary>The pause between tries at a held file (tests replace it).</summary>
+    internal Action<int> Wait { get; init; } = Thread.Sleep;
+
     public static bool IsValidId(string id) =>
         id.Length is > 0 and <= MaxIdLength && id.All(c => c is (>= 'a' and <= 'z') or (>= '0' and <= '9') or '-');
 
-    public static IReadOnlyDictionary<string, (DateTimeOffset First, DateTimeOffset Last)> Read(string stateDirectory)
+    public static IReadOnlyDictionary<string, (DateTimeOffset First, DateTimeOffset Last)> Read(string stateDirectory) =>
+        ReadOrNull(stateDirectory, null) ?? [];
+
+    /// <summary>Null when the file is there but cannot be read.</summary>
+    private static Dictionary<string, (DateTimeOffset First, DateTimeOffset Last)>? ReadOrNull(string stateDirectory, Action<int>? wait)
     {
         var result = new Dictionary<string, (DateTimeOffset First, DateTimeOffset Last)>();
         try
         {
-            foreach (string line in File.ReadLines(System.IO.Path.Combine(stateDirectory, FileName)))
+            foreach (string line in RetryingFile.Run(() => File.ReadAllLines(System.IO.Path.Combine(stateDirectory, FileName)), wait))
             {
                 var f = line.Split('\t');
                 if (f.Length != 3 || !IsValidId(f[0]) || result.ContainsKey(f[0])) continue;
@@ -34,7 +44,8 @@ public sealed class KnownDeviceStore(string stateDirectory, ILog? log = null)
                 result[f[0]] = (first, last);
             }
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
 
         return result;
     }
@@ -47,14 +58,20 @@ public sealed class KnownDeviceStore(string stateDirectory, ILog? log = null)
         return true;
     }
 
-    /// <summary>Replaces the in-memory copy with the file's contents and returns it.</summary>
+    /// <summary>Replaces the in-memory copy with the file's contents and returns it; a file that cannot be read leaves it as it was.</summary>
     public IReadOnlyDictionary<string, (DateTimeOffset First, DateTimeOffset Last)> Load()
     {
-        var read = Read(stateDirectory);
         lock (_gate)
         {
-            _map.Clear();
-            foreach (var kv in read) _map[kv.Key] = kv.Value;
+            _merged = false;
+            if (ReadOrNull(stateDirectory, Wait) is { } read)
+            {
+                _map.Clear();
+                _removed.Clear();
+                Merge(read);
+            }
+            else log?.Error("known devices not readable now");
+
             return new Dictionary<string, (DateTimeOffset First, DateTimeOffset Last)>(_map);
         }
     }
@@ -65,20 +82,44 @@ public sealed class KnownDeviceStore(string stateDirectory, ILog? log = null)
         if (!IsValidId(id)) { log?.Error($"known devices: bad id '{id}'"); return; }
         lock (_gate)
         {
+            bool merged = TryMerge();
             var first = _map.TryGetValue(id, out var old) ? old.First : firstIfNew;
             _map[id] = (first, last);
-            Save();
+            if (merged) Save();
         }
     }
 
+    /// <summary>Forgets the device. While the file cannot be read, false means only that it is not known to be there.</summary>
     public bool Remove(string id)
     {
         lock (_gate)
         {
-            if (!_map.Remove(id)) return false;
-            Save();
-            return true;
+            bool merged = TryMerge();
+            bool had = _map.Remove(id);
+            if (!merged) _removed.Add(id);
+            else if (had) Save();
+            return had;
         }
+    }
+
+    private bool TryMerge()
+    {
+        if (_merged) return true;
+        if (ReadOrNull(stateDirectory, Wait) is { } read) Merge(read);
+        else log?.Error("known devices not readable now; not saved"); // writing would lose the list
+        return _merged;
+    }
+
+    private void Merge(Dictionary<string, (DateTimeOffset First, DateTimeOffset Last)> read)
+    {
+        foreach (var (id, file) in read)
+        {
+            if (_removed.Contains(id)) continue;
+            _map[id] = _map.TryGetValue(id, out var mine) ? (file.First, mine.Last > file.Last ? mine.Last : file.Last) : file;
+        }
+
+        _removed.Clear();
+        _merged = true;
     }
 
     private void Save()
@@ -86,9 +127,8 @@ public sealed class KnownDeviceStore(string stateDirectory, ILog? log = null)
         try
         {
             Directory.CreateDirectory(stateDirectory);
-            string temp = Path + ".tmp";
-            File.WriteAllLines(temp, _map.Select(kv => string.Join('\t', kv.Key, kv.Value.First.UtcTicks, kv.Value.Last.UtcTicks)));
-            File.Move(temp, Path, overwrite: true);
+            RetryingFile.Replace(Path, temp =>
+                File.WriteAllLines(temp, _map.Select(kv => string.Join('\t', kv.Key, kv.Value.First.UtcTicks, kv.Value.Last.UtcTicks))), Wait);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {

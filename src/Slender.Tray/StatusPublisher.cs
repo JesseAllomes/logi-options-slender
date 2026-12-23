@@ -34,7 +34,11 @@ public sealed record StatusSnapshot(
     Slender.Engine.HeadsetState? Headset = null,
     string? MouseChargeState = null,
     string? KeyboardChargeState = null,
-    Slender.Engine.BudsState? Buds = null);
+    Slender.Engine.BudsState? Buds = null,
+    DateTimeOffset? RingExtensionSeen = null,
+    string? RingExtensionVersion = null,
+    bool? RingExtensionHeadset = null,
+    FirmwarePageStatus? FirmwarePage = null);
 
 /// <summary>Values read back from the mouse (m26) so Settings can show "Default (device value)" beside its sliders.</summary>
 public sealed record MouseValues(int? WheelResistance, int? SensePanelForce, int? SensePanelBaseline, int? HapticStrength);
@@ -242,7 +246,11 @@ public sealed class StatusPublisher : IDisposable
             s.LastRingSignal,
             s.LastRingSource,
             // Let go for real: the sessions close a moment after the guard pauses, and each close publishes again.
-            PausedForOptionsPlus: s.PausedForOptionsPlus && !s.MouseConnected && !s.KeyboardConnected);
+            PausedForOptionsPlus: s.PausedForOptionsPlus && !s.MouseConnected && !s.KeyboardConnected,
+            RingExtensionSeen: s.RingExtensionSeen,
+            RingExtensionVersion: s.RingExtensionVersion,
+            RingExtensionHeadset: s.RingExtensionHeadset,
+            FirmwarePage: s.FirmwarePage);
     }
 
     internal static bool IsHidden(IReadOnlyList<DeviceEntry> devices, string id) =>

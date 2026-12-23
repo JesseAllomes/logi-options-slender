@@ -13,6 +13,7 @@ public sealed class SyncService
     public const string ConflictMessage = "Settings were changed on another PC; kept this PC's version.";
     public const string RemoteNotUsableMessage = "This version of Slender can't use the settings in OneDrive, so nothing was changed. Update Slender on this PC, then sync again.";
     public const string LocalNotUsableMessage = "This PC's settings file can't be used, so it was not sent to OneDrive.";
+    public const string LocalChangedMessage = "Settings changed on this PC while syncing. Slender will retry.";
 
     private readonly SyncSettings _settings;
     private readonly ISyncAuth? _auth;
@@ -21,10 +22,11 @@ public sealed class SyncService
     private readonly string _manifestPath;
     private readonly Func<byte[], bool> _usable;
     private readonly Func<DateTimeOffset> _clock;
+    private readonly IRestoredMark? _restored;
     private readonly SemaphoreSlim _gate = new(1, 1);
 
     /// <param name="usable">Can this build run on a config.json with these bytes. What it cannot use is never pulled, and never pushed over.</param>
-    public SyncService(SyncSettings settings, ISyncAuth? auth, ISyncGraph? graph, IConfigFile file, string manifestPath, Func<byte[], bool> usable, Func<DateTimeOffset>? clock = null)
+    public SyncService(SyncSettings settings, ISyncAuth? auth, ISyncGraph? graph, IConfigFile file, string manifestPath, Func<byte[], bool> usable, Func<DateTimeOffset>? clock = null, IRestoredMark? restored = null)
     {
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _auth = auth;
@@ -33,6 +35,7 @@ public sealed class SyncService
         _manifestPath = manifestPath ?? throw new ArgumentNullException(nameof(manifestPath));
         _usable = usable ?? throw new ArgumentNullException(nameof(usable));
         _clock = clock ?? (() => DateTimeOffset.UtcNow);
+        _restored = restored;
     }
 
     /// <summary>False until the user has put an app registration client ID in slender.sync.json.</summary>
@@ -129,7 +132,13 @@ public sealed class SyncService
                 return new SyncResult(SyncOutcome.UpToDate, "Another Slender process is syncing.");
             }
 
-            return await RunAsync(ct).ConfigureAwait(false);
+            (SyncResult result, string? mark) = await RunAsync(ct).ConfigureAwait(false);
+            if (mark is not null && result.Outcome is SyncOutcome.UpToDate or SyncOutcome.Pulled or SyncOutcome.Pushed or SyncOutcome.ConflictKeptLocal)
+            {
+                _restored!.Clear(mark); // the file and the cloud have been compared and the pass ended well
+            }
+
+            return result;
         }
         finally
         {
@@ -137,7 +146,14 @@ public sealed class SyncService
         }
     }
 
-    private async Task<SyncResult> RunAsync(CancellationToken ct)
+    /// <summary>One pass, and the restored mark it went by (null when there is none).</summary>
+    private async Task<(SyncResult, string?)> RunAsync(CancellationToken ct)
+    {
+        string? mark = null;
+        return (await PassAsync(seen => mark = seen, ct).ConfigureAwait(false), mark);
+    }
+
+    private async Task<SyncResult> PassAsync(Action<string?> marked, CancellationToken ct)
     {
         try
         {
@@ -156,8 +172,21 @@ public sealed class SyncService
             RemoteFile? remote = await _graph!.GetConfigAsync(ct).ConfigureAwait(false);
             byte[]? local = _file.Read();
             string? localHash = local is null ? null : SyncManifest.Hash(local);
+            string? mark = _restored?.Read(); // after the file: the mark is written before a restore moves it
+            marked(mark);
 
             SyncAction action = SyncDecision.Decide(localHash, remote?.ETag, manifest);
+            if (mark is not null && remote is not null)
+            {
+                // A file that was put back can be older than the cloud, so the manifest's word on who changed does not count.
+                if (!IsJsonObject(remote.Content) || !_usable(remote.Content))
+                {
+                    return new SyncResult(SyncOutcome.Failed, RemoteNotUsableMessage);
+                }
+
+                action = localHash is null || mark.Contains(localHash, StringComparison.Ordinal) ? SyncAction.Pull : SyncAction.Conflict;
+            }
+
             if (action != SyncAction.None && remote is not null && IsJsonObject(remote.Content) && !_usable(remote.Content))
             {
                 // Settings from a newer Slender: pulled, they would be moved aside as broken and this PC's old ones pushed over them.
@@ -188,6 +217,19 @@ public sealed class SyncService
                         return new SyncResult(SyncOutcome.Failed, "The settings in OneDrive could not be read; left this PC's copy alone.");
                     }
 
+                    if (mark is not null && local is not null)
+                    {
+                        // The one that loses is kept too: the file put back may hold something that never reached the cloud.
+                        await _graph.PutBackupAsync($"config.restored-{Stamp()}.json", local, ct).ConfigureAwait(false);
+                    }
+
+                    byte[]? now = _file.Read();
+                    if ((now is null ? null : SyncManifest.Hash(now)) != localHash)
+                    {
+                        // An edit saved during the upload is not written over. The mark stays, so the next pass compares again.
+                        return new SyncResult(SyncOutcome.Failed, LocalChangedMessage);
+                    }
+
                     _file.Write(remote.Content);
                     Record(manifest, remote.ETag, SyncManifest.Hash(remote.Content));
                     return new SyncResult(SyncOutcome.Pulled, "Settings updated from OneDrive.");
@@ -198,8 +240,7 @@ public sealed class SyncService
                     return new SyncResult(SyncOutcome.Pushed, "Settings saved to OneDrive.");
 
                 default: // Conflict
-                    string stamp = _clock().UtcDateTime.ToString("yyyyMMdd'T'HHmmss'Z'", System.Globalization.CultureInfo.InvariantCulture);
-                    await _graph.PutBackupAsync($"config.conflict-{stamp}.json", remote!.Content, ct).ConfigureAwait(false);
+                    await _graph.PutBackupAsync($"config.conflict-{Stamp()}.json", remote!.Content, ct).ConfigureAwait(false);
                     string etag = await _graph.PutConfigAsync(local!, remote.ETag, ct).ConfigureAwait(false);
                     manifest.ConflictNotice = ConflictMessage;
                     Record(manifest, etag, localHash!);
@@ -223,6 +264,8 @@ public sealed class SyncService
             return new SyncResult(SyncOutcome.Failed, "Sync failed: " + e.Message);
         }
     }
+
+    private string Stamp() => _clock().UtcDateTime.ToString("yyyyMMdd'T'HHmmss'Z'", System.Globalization.CultureInfo.InvariantCulture);
 
     private void Record(SyncManifest manifest, string eTag, string hash)
     {

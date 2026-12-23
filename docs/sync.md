@@ -38,6 +38,17 @@ Do the same on each PC (same client ID, same Microsoft account).
 | yes | no | this PC's file is uploaded |
 | yes | yes | this PC's version is kept and uploaded; the cloud copy is saved beside it as `config.conflict-<timestamp>.json`, and Settings shows "Settings were changed on another PC; kept this PC's version." |
 
+If `config.json` is damaged, or from a newer Slender, it is kept as `config.json.bad-<time>` and the last good copy on this PC (`config.last-good.json`) is put back. That copy can be older than the cloud, so the file `config.restored` marks it until the next pass has compared the two:
+
+| The file that was put back | What happens |
+| --- | --- |
+| is the same as the cloud copy | nothing |
+| has not been changed by you since | the cloud copy replaces it; the file it replaces is saved in OneDrive as `config.restored-<timestamp>.json` |
+| has been changed since | as when both sides changed: this PC's version is kept and the cloud copy is saved beside it |
+| there is no cloud copy yet | it is uploaded |
+
+A cloud copy this version of Slender can't use is left alone, and the mark stays. The same applies to the default settings Slender starts from when there is no good copy.
+
 A new PC that has no `config.json` takes the cloud copy. First sign-in on a PC that already has a different cloud copy counts as a conflict (this PC wins, the cloud copy is backed up). Identical content is simply adopted.
 
 The tray syncs at start, and a few seconds after you change a setting. It does nothing when you are signed out, and quietly retries later when offline. **Sync now** in Settings forces a pass.

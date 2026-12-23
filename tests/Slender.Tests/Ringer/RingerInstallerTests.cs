@@ -43,7 +43,22 @@ public class RingerInstallerTests
         {
             if (Locked.Contains(destination)) throw new IOException("in use");
             Replaced.Add(destination);
-            Stamps[destination] = Stamps[source];
+            Stamps[destination] = Stamps.GetValueOrDefault(source, new(1, 1));
+            if (Texts.TryGetValue(source, out var text)) Texts[destination] = text;
+        }
+
+        public void ReplaceTextAtomically(string path, string text)
+        {
+            if (Locked.Contains(path)) throw new IOException("in use");
+            Replaced.Add(path);
+            WriteAllText(path, text);
+        }
+
+        public void DeleteFile(string path)
+        {
+            if (Locked.Contains(path)) throw new IOException("in use");
+            Texts.Remove(path);
+            Stamps.Remove(path);
         }
 
         public IReadOnlyList<string> ListFiles(string directory) =>
@@ -217,5 +232,115 @@ public class RingerInstallerTests
         r.Files.Locked.Add(Root + @"\Slender.RingerHost.exe");
         Assert.Equal(RingerRefreshStatus.Deferred, r.Installer.RefreshHostCopy());
         Assert.Equal(1, r.Registry.Writes); // never touches the registry
+    }
+
+    private const string Installed = Root + @"\extension";
+
+    /// <summary>Set up, then a Slender update that ships a changed script, a new manifest version, a new file and drops relay.js.</summary>
+    private static Rig Updated(string address = "https://pbx.example.com:8443")
+    {
+        var r = new Rig();
+        r.Installer.SetUp(address);
+        r.Files.Texts[SourceExt + @"\main.js"] = "main 2";
+        r.Files.Texts[SourceExt + @"\manifest.json"] = "{\"version\":\"1.2.0\"," + Template[1..];
+        r.Files.Texts[SourceExt + @"\extra.js"] = "extra";
+        r.Files.Texts.Remove(SourceExt + @"\relay.js");
+        r.Files.Replaced.Clear();
+        return r;
+    }
+
+    private static Dictionary<string, string> Copy(Rig r) =>
+        r.Files.Texts.Where(p => p.Key.StartsWith(Installed + "\\", StringComparison.Ordinal)).ToDictionary(p => p.Key, p => p.Value);
+
+    [Fact]
+    public void An_update_renews_the_extension_files_keeps_the_address_and_writes_the_manifest_last()
+    {
+        var r = Updated();
+        Assert.Equal(RingerRefreshStatus.Refreshed, r.Installer.RefreshExtension());
+
+        Assert.Equal("main 2", r.Files.Texts[Installed + @"\main.js"]);
+        Assert.Equal("extra", r.Files.Texts[Installed + @"\extra.js"]);
+        Assert.False(r.Files.Exists(Installed + @"\relay.js")); // no longer shipped
+        string manifest = r.Files.Texts[Installed + @"\manifest.json"];
+        Assert.Contains("\"version\":\"1.2.0\"", manifest);
+        Assert.Contains("https://pbx.example.com:8443/*", manifest);
+        Assert.DoesNotContain("__ORIGIN__", manifest);
+        Assert.Equal(Installed + @"\manifest.json", r.Files.Replaced[^1]);
+        Assert.DoesNotContain(Installed + @"\background.js", r.Files.Replaced); // unchanged: left alone
+        Assert.Equal(1, r.Registry.Writes); // only Set up's
+
+        r.Files.Replaced.Clear();
+        Assert.Equal(RingerRefreshStatus.UpToDate, r.Installer.RefreshExtension());
+        Assert.Empty(r.Files.Replaced);
+    }
+
+    [Theory]
+    [InlineData("main.js")]
+    [InlineData("manifest.json")]
+    [InlineData("relay.js")]
+    public void A_locked_file_stops_the_renewal_and_the_next_start_finishes_it(string locked)
+    {
+        var r = Updated();
+        string oldManifest = r.Files.Texts[Installed + @"\manifest.json"];
+        r.Files.Locked.Add(Installed + @"\" + locked);
+        Assert.Equal(RingerRefreshStatus.Deferred, r.Installer.RefreshExtension());
+        if (locked != "relay.js") Assert.Equal(oldManifest, r.Files.Texts[Installed + @"\manifest.json"]); // the address is still there
+
+        r.Files.Locked.Clear();
+        Assert.Equal(RingerRefreshStatus.Refreshed, r.Installer.RefreshExtension());
+        Assert.False(r.Files.Exists(Installed + @"\relay.js"));
+        Assert.Equal("main 2", r.Files.Texts[Installed + @"\main.js"]);
+        Assert.Contains("https://pbx.example.com:8443/*", r.Files.Texts[Installed + @"\manifest.json"]);
+        Assert.Equal(RingerRefreshStatus.UpToDate, r.Installer.RefreshExtension());
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("not json")]
+    [InlineData("[]")]
+    [InlineData("{}")]
+    [InlineData("""{"content_scripts":[]}""")]
+    [InlineData("""{"content_scripts":[{"matches":[]}]}""")]
+    [InlineData("""{"content_scripts":[{"matches":[7]}]}""")]
+    [InlineData("""{"content_scripts":[{"matches":["__ORIGIN__/*"]}]}""")]
+    [InlineData("""{"content_scripts":[{"matches":["http://pbx.example.com/*"]}]}""")]
+    [InlineData("""{"content_scripts":[{"matches":["https://pbx.example.com"]}]}""")]
+    [InlineData("""{"content_scripts":[{"matches":["https://a.example.com/*"]},{"matches":["https://b.example.com/*"]}]}""")]
+    public void A_manifest_without_a_readable_address_leaves_every_file_alone(string? manifest)
+    {
+        var r = Updated();
+        if (manifest is null) { r.Files.Texts.Remove(Installed + @"\manifest.json"); r.Files.Stamps.Remove(Installed + @"\manifest.json"); }
+        else r.Files.Texts[Installed + @"\manifest.json"] = manifest;
+        var before = Copy(r);
+
+        Assert.Equal(RingerRefreshStatus.AddressUnreadable, r.Installer.RefreshExtension());
+        Assert.Equal(before, Copy(r));
+        Assert.Empty(r.Files.Replaced);
+    }
+
+    [Fact]
+    public void Nothing_is_written_when_not_set_up_or_the_build_ships_no_extension()
+    {
+        var r = new Rig();
+        int texts = r.Files.Texts.Count;
+        Assert.Equal(RingerRefreshStatus.NotSetUp, r.Installer.RefreshExtension());
+        Assert.Equal(texts, r.Files.Texts.Count);
+
+        r.Installer.SetUp("https://pbx.example.com");
+        foreach (string p in r.Files.Texts.Keys.Where(p => p.StartsWith(SourceExt, StringComparison.Ordinal)).ToArray()) r.Files.Texts.Remove(p);
+        var before = Copy(r);
+        Assert.Equal(RingerRefreshStatus.SourceMissing, r.Installer.RefreshExtension());
+        Assert.Equal(before, Copy(r)); // an empty source never empties the copy
+    }
+
+    [Fact]
+    public void The_shipped_version_comes_from_the_shipped_manifest()
+    {
+        var r = new Rig();
+        Assert.Null(r.Installer.ShippedExtensionVersion()); // the template above has none
+        r.Files.Texts[SourceExt + @"\manifest.json"] = """{"version":"1.2.0"}""";
+        Assert.Equal("1.2.0", r.Installer.ShippedExtensionVersion());
+        r.Files.Texts[SourceExt + @"\manifest.json"] = "not json";
+        Assert.Null(r.Installer.ShippedExtensionVersion());
     }
 }

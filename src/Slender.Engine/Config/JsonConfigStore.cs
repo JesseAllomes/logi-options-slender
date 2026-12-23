@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -8,8 +9,8 @@ namespace Slender.Engine.Config;
 
 /// <summary>
 /// config.json under %APPDATA%\Slender. Missing file gives the default config. A corrupt or
-/// unknown-version file is renamed to config.json.bad-&lt;timestamp&gt; and the default is returned. A file that cannot be read
-/// stays as it is: see <see cref="Unread"/>.
+/// unknown-version file is renamed to config.json.bad-&lt;timestamp&gt; and the last good copy (<see cref="LastGoodPath"/>) is put
+/// in its place; without one the default is returned. A file that cannot be read stays as it is: see <see cref="Unread"/>.
 /// </summary>
 public sealed class JsonConfigStore : IConfigStore
 {
@@ -31,6 +32,33 @@ public sealed class JsonConfigStore : IConfigStore
     }
 
     public string FilePath => Path.Combine(_directory, FileName);
+
+    /// <summary>The settings as last read or saved well; a damaged config.json goes back to these.</summary>
+    public string LastGoodPath => Path.Combine(_directory, "config.last-good.json");
+
+    /// <summary>There while a file that was put back (or the defaults) has not been compared with the cloud by sync.</summary>
+    public string RestoredMarkPath => Path.Combine(_directory, "config.restored");
+
+    /// <summary>Told when the good copy was put back or could not be kept.</summary>
+    public Action<string, Exception?>? Log { get; set; }
+
+    /// <summary>What to tell the user, given once; null when this store moved no file aside.</summary>
+    public ConfigNotice? TakeNotice() => Interlocked.Exchange(ref _notice, null);
+
+    internal bool HasNotice => Volatile.Read(ref _notice) is not null;
+
+    /// <summary>The program runs on good settings of its own and saves those again, so the user did not lose them.</summary>
+    internal void NoteRunningKept()
+    {
+        if (Volatile.Read(ref _notice) is { } notice)
+        {
+            Volatile.Write(ref _notice, notice with { PutBack = true });
+        }
+    }
+
+    private ConfigNotice? _notice;
+    private readonly object _copying = new();
+    private string? _copied; // the text of the last good copy as this store last wrote it
 
     /// <summary>How a pause between two tries is waited out; tests replace it.</summary>
     internal Action<int> Wait { get; init; } = Thread.Sleep;
@@ -59,7 +87,7 @@ public sealed class JsonConfigStore : IConfigStore
         ConfigRead result = ReadFile(ref config, out string? text, putAside: true);
         _onDefaults = result == ConfigRead.Unread;
         _held = false;
-        KnownText = result == ConfigRead.Read ? text : null;
+        KnownText = result == ConfigRead.Unread ? null : text;
         Known = true;
         return config;
     }
@@ -81,46 +109,345 @@ public sealed class JsonConfigStore : IConfigStore
     /// <summary>The file changed into something that could not be read, or was broken and could not be moved aside: not to be written over.</summary>
     internal void Hold() => _held = true;
 
-    /// <summary>One look at the file; <paramref name="config"/> is the user's only when the answer is Read, otherwise the defaults.</summary>
-    internal ConfigRead Read(out SlenderConfig config)
+    /// <summary>
+    /// One look at the file. <paramref name="config"/> is the user's when the answer is Read, the last good copy's when that was (or
+    /// could not yet be) put in the place of a broken file, otherwise the defaults. <paramref name="text"/> is what the file now says,
+    /// null when that is not known or there is no file.
+    /// </summary>
+    internal ConfigRead Read(out SlenderConfig config, out string? text)
     {
         config = SlenderConfig.Default;
-        return ReadFile(ref config, out _, putAside: true);
+        return ReadFile(ref config, out text, putAside: true);
     }
 
     private ConfigRead ReadFile(ref SlenderConfig config, out string? text, bool putAside)
     {
-        string path = FilePath;
-        text = null;
-        try
+        for (int look = 0; look < 3; look++)
         {
-            if (!File.Exists(path))
+            text = null;
+            string? found;
+            try
             {
+                found = ReadText(FilePath);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // Locked or no access: do not move a file we could not inspect.
+                return ConfigRead.Unread;
+            }
+
+            if (found is null)
+            {
+                if (putAside && FinishRestore())
+                {
+                    continue;
+                }
+
                 return ConfigRead.Missing;
             }
 
-            text = RetryingFile.Run(() => File.ReadAllText(path, Encoding.UTF8), Wait);
+            try
+            {
+                config = Parse(found);
+            }
+            catch (Exception e) when (IsUnusable(e))
+            {
+                if (!putAside)
+                {
+                    return ConfigRead.Unread;
+                }
+
+                if (PutAsideBroken(found, ref config, out text) is { } answer)
+                {
+                    return answer;
+                }
+
+                continue; // another program changed the file meanwhile: read what is there
+            }
+
+            text = found;
+            if (putAside)
+            {
+                KeepCopy(found);
+            }
+
+            return ConfigRead.Read;
+        }
+
+        text = null;
+        return ConfigRead.Unread;
+    }
+
+    private static bool IsUnusable(Exception e) => e is JsonException or FormatException or InvalidOperationException or ArgumentException;
+
+    /// <summary>Null when there is no file; throws when it stays held or refused.</summary>
+    private string? ReadText(string path)
+    {
+        try
+        {
+            return File.Exists(path) ? RetryingFile.Run(() => File.ReadAllText(path, Encoding.UTF8), Wait) : null;
         }
         catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
         {
-            return ConfigRead.Missing;
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// The broken file's way out, in this order: the mark for sync, the broken file aside, the good copy in its place. Unread = it
+    /// is still there, to be tried again; null = the file is no longer the one that was read.
+    /// </summary>
+    private ConfigRead? PutAsideBroken(string broken, ref SlenderConfig config, out string? text)
+    {
+        text = null;
+        FileStream only;
+        try
+        {
+            // The tray and Settings can see the same broken file at the same moment: one of them deals with it, until the good copy is in place.
+            only = LockRestore();
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            // Locked or no access: do not move a file we could not inspect.
+            try
+            {
+                (_, config) = ReadLastGood();
+            }
+            catch (Exception again) when (again is IOException or UnauthorizedAccessException)
+            {
+            }
+
             return ConfigRead.Unread;
         }
 
-        try
+        using (only)
         {
-            config = Parse(text);
-            return ConfigRead.Read;
-        }
-        catch (Exception e) when (e is JsonException or FormatException or InvalidOperationException or ArgumentException)
-        {
-            return putAside && Quarantine(path) ? ConfigRead.Broken : ConfigRead.Unread;
+            return PutAsideLocked(broken, ref config, out text);
         }
     }
+
+    private ConfigRead? PutAsideLocked(string broken, ref SlenderConfig config, out string? text)
+    {
+        text = null;
+        string path = FilePath;
+        string temp = $"{path}.{Environment.ProcessId}{RestoreSuffix}";
+        SlenderConfig goodConfig = SlenderConfig.Default;
+        string? good = null;
+        try
+        {
+            if (ReadText(path) != broken)
+            {
+                return null;
+            }
+
+            foreach (string old in RestoreLeftovers())
+            {
+                Forget(old); // from a restore that never got as far as moving the broken file
+            }
+
+            (good, goodConfig) = ReadLastGood();
+            WriteMark(good ?? Serialize(SlenderConfig.Default));
+            if (good is not null)
+            {
+                File.WriteAllText(temp, good, Utf8); // before the move, so a full disk leaves the broken file where it is
+            }
+
+            if (!Quarantine(path))
+            {
+                Forget(temp);
+                config = goodConfig;
+                return ConfigRead.Unread;
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Forget(temp);
+            config = goodConfig;
+            return ConfigRead.Unread;
+        }
+
+        var notice = new ConfigNotice(good is not null, IsNewer(broken));
+        if (good is not null)
+        {
+            try
+            {
+                RetryingFile.Run(() => { File.Move(temp, path, overwrite: false); return true; }, Wait);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                Forget(temp);
+                if (File.Exists(path))
+                {
+                    Volatile.Write(ref _notice, notice);
+                    return null; // never written over: read what is there
+                }
+
+                config = goodConfig;
+                return ConfigRead.Unread;
+            }
+
+            text = good;
+            config = goodConfig;
+            lock (_copying)
+            {
+                _copied = good;
+            }
+        }
+
+        _held = false; // what is there now is known
+        Volatile.Write(ref _notice, notice);
+        Log?.Invoke(good is not null ? "config.json could not be used: kept it aside and put the last good copy back" : "config.json could not be used: kept it aside, no good copy, using the defaults", null);
+        return ConfigRead.Broken;
+    }
+
+    private const string RestoreSuffix = ".restore.tmp";
+
+    private FileStream LockRestore() => RetryingFile.Run(
+        () => new FileStream(Path.Combine(_directory, "config.restore.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose),
+        Wait);
+
+    private string[] RestoreLeftovers() => Directory.Exists(_directory) ? Directory.GetFiles(_directory, FileName + ".*" + RestoreSuffix) : [];
+
+    /// <summary>
+    /// No config.json, but the good copy that was about to take its place is still there: the restore was cut off (a crash, the
+    /// power) after the broken file was moved aside. Puts it there now; false when there was nothing to finish.
+    /// </summary>
+    private bool FinishRestore()
+    {
+        try
+        {
+            if (RestoreLeftovers().Length == 0)
+            {
+                return false;
+            }
+
+            using FileStream only = LockRestore();
+            if (File.Exists(FilePath))
+            {
+                return true; // the other program was in the middle of it
+            }
+
+            foreach (string left in RestoreLeftovers())
+            {
+                if (ReadText(left) is not { } text || !CanUse(Utf8.GetBytes(text)))
+                {
+                    continue;
+                }
+
+                File.Move(left, FilePath, overwrite: false);
+                string? aside = Directory.GetFiles(_directory, FileName + ".bad-*").Max(StringComparer.Ordinal);
+                Volatile.Write(ref _notice, new ConfigNotice(true, aside is not null && ReadText(aside) is { } broken && IsNewer(broken)));
+                Log?.Invoke("config.json: finished putting the last good copy back", null);
+                return true;
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Log?.Invoke("config.json: the last good copy could not be put back", e);
+            return File.Exists(FilePath);
+        }
+
+        return false;
+    }
+
+    /// <summary>The last good copy this build can use, or none. Throws when it is there and cannot be read.</summary>
+    private (string? Text, SlenderConfig Config) ReadLastGood()
+    {
+        if (ReadText(LastGoodPath) is { } text)
+        {
+            try
+            {
+                return (text, Parse(text));
+            }
+            catch (Exception e) when (IsUnusable(e))
+            {
+            }
+        }
+
+        return (null, SlenderConfig.Default);
+    }
+
+    /// <summary>
+    /// The hash of what is put back, so sync can tell "unchanged since" (SyncManifest.Hash of the same bytes). A mark still there that
+    /// holds it stays as it is; one that does not means the file was changed in between and sync has not looked: then it says so instead.
+    /// </summary>
+    private void WriteMark(string putBack)
+    {
+        string mark = HashOf(putBack);
+        try
+        {
+            if (ReadText(RestoredMarkPath) is { } before && before != mark)
+            {
+                mark = before.Contains(mark, StringComparison.Ordinal) ? before : "changed";
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            mark = "changed";
+        }
+
+        RetryingFile.Replace(RestoredMarkPath, temp => File.WriteAllText(temp, mark, Utf8), Wait);
+    }
+
+    /// <summary>One try and no wait, as this can be on the UI thread. Only for text that parsed.</summary>
+    private void KeepCopy(string text)
+    {
+        lock (_copying)
+        {
+            if (text == _copied)
+            {
+                return;
+            }
+
+            string temp = $"{LastGoodPath}.{Environment.ProcessId}.tmp";
+            try
+            {
+                using (var file = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
+                {
+                    file.Write(Utf8.GetBytes(text));
+                    file.Flush(flushToDisk: true); // a power cut can take config.json; this copy is there for that
+                }
+
+                File.Move(temp, LastGoodPath, overwrite: true);
+                _copied = text;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                _copied = null; // it no longer says what the program ran on
+                Forget(temp);
+                Log?.Invoke("the last good copy of config.json could not be written", e);
+            }
+        }
+    }
+
+    private static void Forget(string temp)
+    {
+        try
+        {
+            File.Delete(temp);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+        }
+    }
+
+    /// <summary>A newer Slender's file, whatever else in it this build does not know.</summary>
+    private static bool IsNewer(string text)
+    {
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(text);
+            return doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("version", out JsonElement version)
+                && version.ValueKind == JsonValueKind.Number && version.TryGetInt32(out int v) && v > CurrentVersion;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    private static UTF8Encoding Utf8 => new(encoderShouldEmitUTF8Identifier: false);
+
+    private static string Serialize(SlenderConfig config) => JsonSerializer.Serialize(ToDto(config), ConfigJsonContext.Default.ConfigDto);
 
     public void Save(SlenderConfig config)
     {
@@ -131,12 +458,59 @@ public sealed class JsonConfigStore : IConfigStore
         }
 
         Directory.CreateDirectory(_directory);
-        string json = JsonSerializer.Serialize(ToDto(config), ConfigJsonContext.Default.ConfigDto);
-        RetryingFile.Replace(FilePath, temp => File.WriteAllText(temp, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false)), Wait);
+        string json = Serialize(config);
+        RetryingFile.Replace(FilePath, temp => File.WriteAllText(temp, json, Utf8), Wait);
         Adopted();
         KnownText = json;
         Known = true;
+        KeepCopy(json);
     }
+
+    /// <summary>
+    /// A save the program makes by itself (a value read from a device), not an edit by the user. While the restored mark is there the
+    /// new text joins it first, so sync still sees a file nobody changed. No mark, or a file changed since: an ordinary save.
+    /// </summary>
+    public void SaveOwn(SlenderConfig config)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        try
+        {
+            string next = HashOf(Serialize(config));
+            if (ReadText(RestoredMarkPath) is { } mark
+                && NobodyChangedSince(mark)
+                && !mark.Contains(next, StringComparison.Ordinal))
+            {
+                RetryingFile.Replace(RestoredMarkPath, temp => File.WriteAllText(temp, mark + "\n" + next, Utf8), Wait);
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Log?.Invoke("the restored mark could not be brought up to date", e); // sync then keeps both copies
+        }
+
+        Save(config);
+    }
+
+    private bool NobodyChangedSince(string mark)
+    {
+        string? now = ReadText(FilePath);
+        if (now is not null)
+        {
+            return mark.Contains(HashOf(now), StringComparison.Ordinal);
+        }
+
+        // No file: it is being put back, or was deleted. Then what counts is what the program ran on.
+        string? last;
+        lock (_copying)
+        {
+            last = _copied;
+        }
+
+        return mark.Contains(HashOf(Serialize(SlenderConfig.Default)), StringComparison.Ordinal)
+            || (last is not null && mark.Contains(HashOf(last), StringComparison.Ordinal));
+    }
+
+    private static string HashOf(string text) => Convert.ToHexString(SHA256.HashData(Utf8.GetBytes(text)));
 
     /// <summary>True when this build can run on a config.json with these bytes. Text is decoded as File.ReadAllText does it, so a leading BOM is dropped.</summary>
     public static bool CanUse(byte[] content)
@@ -210,6 +584,7 @@ public sealed class JsonConfigStore : IConfigStore
             },
             dto.LaunchAtLogin)
         {
+            CheckFirmwarePage = dto.CheckFirmwarePage == true,
             Pointer = ToPointer(dto.Pointer),
             Keyboard = dto.Keyboard is { } k
                 ? new KeyboardSettings(k.FnLock, (byte)(k.DisabledKeys & 0x1F), k.ShowLockKeyChanges, k.FnLockChannel1, k.FnLockChannel2, k.FnLockChannel3, k.IdentifySpareKeys)
@@ -370,6 +745,7 @@ public sealed class JsonConfigStore : IConfigStore
         {
             Version = CurrentVersion,
             LaunchAtLogin = config.LaunchAtLogin,
+            CheckFirmwarePage = config.CheckFirmwarePage ? true : null,
             Excel = new ExcelDto
             {
                 ThumbWheelScrollsColumns = config.Excel.ThumbWheelScrollsColumns,
@@ -529,6 +905,8 @@ public sealed class JsonConfigStore : IConfigStore
     {
         public int Version { get; set; }
         public bool LaunchAtLogin { get; set; }
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public bool? CheckFirmwarePage { get; set; }
         public List<ProfileDto>? Profiles { get; set; }
         public ExcelDto? Excel { get; set; }
         public HapticsDto? Haptics { get; set; }
@@ -772,6 +1150,19 @@ public sealed class JsonConfigStore : IConfigStore
             Default = FromCue(n.Default),
             Apps = n.Apps.Count == 0 ? null : n.Apps.ToDictionary(kv => kv.Key, kv => FromCue(kv.Value)),
         };
+}
+
+/// <summary>A broken config.json was moved aside: were settings put back (or defaults used), and was the file from a newer version.</summary>
+public sealed record ConfigNotice(bool PutBack, bool Newer)
+{
+    /// <summary>For the tray's balloon (255 characters at most) and the settings app's message bar.</summary>
+    public string Message => (PutBack, Newer) switch
+    {
+        (true, false) => "Your settings file was damaged, so Slender put back your last good settings. A copy was kept.",
+        (false, false) => "Your settings file was damaged and there was no good copy, so Slender is using the default settings. A copy was kept.",
+        (true, true) => "Your settings file is from a newer version of Slender, so Slender put back the last settings this one can use. A copy was kept.",
+        (false, true) => "Your settings file is from a newer version of Slender, so Slender is using the default settings. A copy was kept.",
+    };
 }
 
 /// <summary>What a look at config.json found. Broken = it was not usable and has been moved aside; Unread = it is there, untouched.</summary>

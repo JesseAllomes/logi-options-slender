@@ -79,6 +79,11 @@ static class Program
             ? new StartupRegistration(new InMemoryRunKey(), Environment.ProcessPath ?? "Slender.Tray.exe") // a test instance must not touch the real Run key
             : null;
 
+        store.Log = (message, e) =>
+        {
+            if (e is null) log.Info(message);
+            else log.Error(message, e);
+        };
         var config = store.Load();
         IHidppTransportFactory mouseFactory = noDevices ? new NoDevices() : new WindowsHidTransportFactory();
         IHidppTransportFactory keyboardFactory = noDevices ? new NoDevices() : new WindowsHidTransportFactory(WindowsHidTransportFactory.ErgoK860ProductIds);
@@ -137,6 +142,8 @@ static class Program
             onError: e => log.Error("Options+ guard failed", e));
 
         var watchdog = new MemoryWatchdog(MemoryWatchdog.ReadCurrentPrivateBytes, log.Info);
+        // The last run's status.json, read before the tray writes its first one over it.
+        var previous = StatusJson.TryRead(Path.Combine(SyncPaths.StateDirectory, "status.json"));
         using var app = new TrayApplication(store, mouse, startup, foreground: foreground, log: log, keyboard: keyboard, guard: guard,
             watchdog: watchdog, statusPath: Path.Combine(SyncPaths.StateDirectory, "status.json"), config: config);
         mouse.OtherProgramSeen += (_, _) => app.CheckOptionsPlusNow();
@@ -241,20 +248,31 @@ static class Program
         preview.Start();
         // Other programs (a Claude Code hook, a build script) and Settings' Test button buzz the mouse over a current-user pipe.
         using var buzz = new BuzzServer(engine, log);
+        // What the 3CX extension last said, kept over a restart; seeded before the pipe opens so a new "here" is never overwritten.
+        if (previous is { RingExtensionSeen: { } seen, RingExtensionVersion: { } seenVersion, RingExtensionHeadset: { } seenHeadset })
+            app.NoteExtensionSeen(seen, new ExtensionHello(seenVersion, seenHeadset), publish: false);
+        buzz.ExtensionSeen += hello => app.NoteExtensionSeen(DateTimeOffset.UtcNow, hello);
         buzz.Start();
         // 3CX ringer (docs/3cx-ringer.md): the Edge extension's native host sends ring start/stop over the buzz pipe. Remember the last
-        // start for Settings, and after an update refresh the host copy Edge runs (a stat when set up; nothing at all when not).
+        // start for Settings, and after an update refresh the host copy Edge runs and the extension files (a few small reads when set up;
+        // nothing more than the set-up check when not).
         engine.RingSignalReceived += (_, e) => app.NoteRingSignal(e.At, e.Source switch { RingerSignalSource.Headset => "headset", RingerSignalSource.Base => "base", _ => "notification" });
         // The Yealink base ringing starts the same ringer (the engine drops it when RingSource is Extension).
         if (yealinkModule is not null) yealinkModule.BaseRingChanged += start => engine.SignalRing(new RingSignal(start, RingerSignalSource.Base));
-        if (StatusJson.TryRead(Path.Combine(SyncPaths.StateDirectory, "status.json")) is { LastRingSignal: { } lastRing, LastRingSource: { } lastRingSource })
+        if (previous is { LastRingSignal: { } lastRing, LastRingSource: { } lastRingSource })
             app.NoteRingSignal(lastRing, lastRingSource, publish: false);
         _ = Task.Run(() =>
         {
             try
             {
-                var refreshed = Slender.Engine.Ringer.RingerInstaller.CreateDefault().RefreshHostCopy();
-                if (refreshed != Slender.Engine.Ringer.RingerRefreshStatus.NotSetUp) log.Info("3cx ringer host copy: " + refreshed);
+                var installer = Slender.Engine.Ringer.RingerInstaller.CreateDefault();
+                var refreshed = installer.RefreshHostCopy();
+                if (refreshed == Slender.Engine.Ringer.RingerRefreshStatus.NotSetUp) return;
+                log.Info("3cx ringer host copy: " + refreshed);
+                var extension = installer.RefreshExtension();
+                log.Info(extension == Slender.Engine.Ringer.RingerRefreshStatus.AddressUnreadable
+                    ? "3cx ringer extension left as it is: its 3CX address can't be read. Press Set up again on the 3CX tab."
+                    : "3cx ringer extension: " + extension);
             }
             catch (Exception ex) { log.Info("3cx ringer host copy refresh failed: " + ex.Message); }
         });

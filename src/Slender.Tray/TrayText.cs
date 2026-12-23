@@ -21,6 +21,13 @@ public static class TrayText
 
     public const string FirmwareUnfinishedBalloon = "A firmware update was not finished. Open Slender Settings, General, to carry on or undo it.";
 
+    public const string ConfigNoticeTitle = "Slender settings";
+
+    public const string FirmwarePageTitle = "MX Master 4 firmware";
+
+    public static string FirmwarePageBalloon(Slender.Engine.Firmware.FirmwarePageNews news) =>
+        $"Version {news.Version} is out. Your mouse has {news.Installed}. Click to open Slender Settings.";
+
     /// <summary>The log line for one change of the Options+ guard.</summary>
     public static string GuardLog(GuardChange change) => change switch
     {

@@ -236,7 +236,13 @@ public sealed partial class MainWindow
             ? FirmwareRows.Squash(status, record, _firmwareFacts?.InstallerRunning == true)
             : null;
 
-        string drawn = string.Join('\n', [view is null ? "" : FirmwareRows.Signature(view), squash?.ToString(), .. devices.Select(d => d.ToString())]);
+        bool look = _config.Config.CheckFirmwarePage;
+        string? line = look
+            ? FirmwareRows.PageLine(_status.Status?.FirmwarePage, _status.Status?.Devices.FirstOrDefault(d => d.Id == DeviceIds.Mouse)?.Firmware,
+                DateTimeOffset.UtcNow, TimeZoneInfo.Local)
+            : null;
+
+        string drawn = string.Join('\n', [view is null ? "" : FirmwareRows.Signature(view), squash?.ToString(), $"{look} {line}", .. devices.Select(d => d.ToString())]);
         if (drawn != _firmwareDrawn)
         {
             options.Children.Clear();
@@ -256,8 +262,20 @@ public sealed partial class MainWindow
             }
 
             var notes = QuietButton(FirmwareRows.ReleaseNotesButton);
-            notes.Click += (_, _) => OpenWebPage(FirmwareRows.ReleaseNotesUrl);
+            notes.Click += (_, _) => OpenWebPage(FirmwarePage.Url);
             AddRow(FirmwareRows.ReleaseNotesTitle, FirmwareRows.ReleaseNotesText, notes, panel);
+            AddRow(FirmwareRows.PageSwitchTitle, FirmwareRows.PageSwitchText, PageToggle(FirmwareRows.PageSwitchTitle, look, on =>
+            {
+                _config.Update(x => x with { CheckFirmwarePage = on });
+                DispatcherQueue.TryEnqueue(DrawFirmware); // after this handler: drawing replaces the switch
+            }), panel);
+            if (line is not null)
+            {
+                var found = Ui.Text(line, 12, Ui.Muted);
+                found.TextWrapping = TextWrapping.Wrap;
+                found.Margin = new Thickness(0, 6, 0, 6);
+                panel.Children.Add(found);
+            }
 
             if (view is null)
             {

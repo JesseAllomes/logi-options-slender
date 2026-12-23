@@ -207,6 +207,17 @@ public sealed class JsonConfigStoreTests : IDisposable
         Assert.DoesNotContain("patterns\": {", File.ReadAllText(FilePath));
     }
 
+    [Fact]
+    public void The_firmware_page_switch_is_off_and_left_out_until_turned_on()
+    {
+        Store().Save(SlenderConfig.Default);
+        Assert.False(Store().Load().CheckFirmwarePage);
+        Assert.DoesNotContain("checkFirmwarePage", File.ReadAllText(FilePath), StringComparison.OrdinalIgnoreCase);
+        Store().Save(SlenderConfig.Default with { CheckFirmwarePage = true });
+        Assert.True(Store().Load().CheckFirmwarePage);
+        Assert.Contains("\"checkFirmwarePage\": true", File.ReadAllText(FilePath));
+    }
+
     private static void AssertSameConfig(SlenderConfig expected, SlenderConfig actual)
     {
         Assert.Equal(expected.Version, actual.Version);
@@ -290,6 +301,363 @@ public sealed class JsonConfigStoreTests : IDisposable
         store.Load(); // now it can be moved
         store.Save(SlenderConfig.Default);
         Assert.Equal("{ broken", File.ReadAllText(Assert.Single(Directory.GetFiles(_dir, "config.json.bad-*"))));
+    }
+
+    private static SlenderConfig Users => SlenderConfig.Default with { LaunchAtLogin = !SlenderConfig.Default.LaunchAtLogin };
+
+    private JsonConfigStore Quick() => new(_dir) { Wait = _ => { } };
+
+    private string Copy => Path.Combine(_dir, "config.last-good.json");
+
+    private string Mark => Path.Combine(_dir, "config.restored");
+
+    private static string Hash(string path) => Slender.Sync.SyncManifest.Hash(File.ReadAllBytes(path));
+
+    private string[] Bad => Directory.GetFiles(_dir, "config.json.bad-*");
+
+    [Fact]
+    public void A_damaged_file_at_start_goes_back_to_the_last_good_copy()
+    {
+        Quick().Save(Users);
+        string good = File.ReadAllText(FilePath);
+        File.WriteAllText(FilePath, "{ half");
+
+        var store = Quick();
+        SlenderConfig loaded = store.Load();
+
+        Assert.Equal(Users.LaunchAtLogin, loaded.LaunchAtLogin);
+        Assert.Equal(good, File.ReadAllText(FilePath));
+        Assert.Equal("{ half", File.ReadAllText(Assert.Single(Bad)));
+        Assert.Equal(Hash(FilePath), File.ReadAllText(Mark));
+        Assert.Equal(new ConfigNotice(PutBack: true, Newer: false), store.TakeNotice());
+        Assert.Null(store.TakeNotice()); // once
+        Assert.False(store.Unread);
+        store.Save(loaded);
+    }
+
+    [Fact]
+    public void The_next_program_reads_what_was_put_back_and_says_nothing()
+    {
+        Quick().Save(Users);
+        File.WriteAllText(FilePath, "{ half");
+        Quick().Load();
+
+        var second = Quick();
+
+        Assert.Equal(Users.LaunchAtLogin, second.Load().LaunchAtLogin);
+        Assert.Null(second.TakeNotice());
+        Assert.Single(Bad);
+    }
+
+    [Fact]
+    public void A_copy_is_kept_from_a_good_read_too()
+    {
+        Quick().Save(Users);
+        File.Delete(Copy);
+        var store = Quick();
+
+        store.Peek();
+        Assert.False(File.Exists(Copy)); // a look changes nothing
+        store.Load();
+
+        Assert.Equal(File.ReadAllText(FilePath), File.ReadAllText(Copy));
+    }
+
+    [Fact]
+    public void Both_copies_damaged_gives_defaults_and_says_so()
+    {
+        Quick().Save(Users);
+        File.WriteAllText(FilePath, "{ half");
+        File.WriteAllText(Copy, "{ half too");
+
+        var store = Quick();
+
+        Assert.Same(SlenderConfig.Default, store.Load());
+        Assert.False(File.Exists(FilePath));
+        Assert.Single(Bad);
+        Assert.Equal(new ConfigNotice(PutBack: false, Newer: false), store.TakeNotice());
+    }
+
+    [Fact]
+    public void No_copy_gives_defaults_and_marks_them_for_sync()
+    {
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(FilePath, "{ half");
+        var store = Quick();
+
+        Assert.Same(SlenderConfig.Default, store.Load());
+        Assert.Equal(new ConfigNotice(PutBack: false, Newer: false), store.TakeNotice());
+        string marked = File.ReadAllText(Mark);
+        store.Save(SlenderConfig.Default);
+        Assert.Equal(Hash(FilePath), marked); // untouched defaults are not a change made by the user
+    }
+
+    [Fact]
+    public void A_held_file_is_never_replaced_by_the_copy()
+    {
+        Quick().Save(Users);
+        File.WriteAllText(FilePath, "{ half");
+        var store = Quick();
+
+        using (new FileStream(FilePath, FileMode.Open, FileAccess.Read, FileShare.None)) store.Load();
+        Assert.True(store.Unread);
+        using (new FileStream(FilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)) // readable, not movable
+        {
+            Assert.Equal(Users.LaunchAtLogin, store.Load().LaunchAtLogin); // runs on the good copy
+            Assert.Throws<IOException>(() => store.Save(Users));
+        }
+
+        Assert.Equal("{ half", File.ReadAllText(FilePath));
+        Assert.Null(store.TakeNotice());
+    }
+
+    [Fact]
+    public void A_held_copy_leaves_the_broken_file_where_it_is()
+    {
+        Quick().Save(Users);
+        File.WriteAllText(FilePath, "{ half");
+        var store = Quick();
+
+        using (new FileStream(Copy, FileMode.Open, FileAccess.Read, FileShare.None)) store.Load();
+
+        Assert.True(store.Unread);
+        Assert.Equal("{ half", File.ReadAllText(FilePath));
+        Assert.Empty(Bad);
+    }
+
+    [Fact]
+    public void While_another_program_is_putting_the_file_back_it_is_left_alone()
+    {
+        Quick().Save(Users);
+        File.WriteAllText(FilePath, "{ half");
+        var store = Quick();
+
+        using (new FileStream(Path.Combine(_dir, "config.restore.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+        {
+            Assert.Equal(Users.LaunchAtLogin, store.Load().LaunchAtLogin);
+        }
+
+        Assert.True(store.Unread);
+        Assert.Equal("{ half", File.ReadAllText(FilePath));
+        Assert.Empty(Bad);
+    }
+
+    [Fact]
+    public void A_file_repaired_before_the_lock_is_read_and_not_moved_aside()
+    {
+        Quick().Save(Users);
+        string good = File.ReadAllText(FilePath);
+        File.WriteAllText(FilePath, "{ half");
+        using var held = new FileStream(Path.Combine(_dir, "config.restore.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        var store = new JsonConfigStore(_dir)
+        {
+            Wait = _ =>
+            {
+                held.Dispose();
+                File.WriteAllText(FilePath, good);
+            },
+        };
+
+        Assert.Equal(Users.LaunchAtLogin, store.Load().LaunchAtLogin);
+        Assert.False(store.Unread);
+        Assert.Empty(Bad);
+        Assert.False(File.Exists(Mark));
+        Assert.Null(store.TakeNotice());
+    }
+
+    [Fact]
+    public void A_mark_that_cannot_be_written_leaves_the_broken_file_and_runs_on_the_copy()
+    {
+        Quick().Save(Users);
+        File.WriteAllText(FilePath, "{ half");
+        Directory.CreateDirectory(Mark);
+        var store = Quick();
+
+        Assert.Equal(Users.LaunchAtLogin, store.Load().LaunchAtLogin);
+        Assert.True(store.Unread);
+        Assert.Throws<IOException>(() => store.Save(Users));
+        Assert.Equal("{ half", File.ReadAllText(FilePath));
+        Assert.Empty(Bad);
+        Assert.Null(store.TakeNotice());
+    }
+
+    [Fact]
+    public void A_second_damage_after_a_change_marks_the_file_as_changed()
+    {
+        Quick().Save(SlenderConfig.Default);
+        File.WriteAllText(FilePath, "{ half");
+        var store = Quick();
+        store.Load();
+        store.Save(Users); // changed after it was put back, and sync has not looked
+        File.WriteAllText(FilePath, "{ half again");
+
+        Quick().Load();
+
+        Assert.Equal("changed", File.ReadAllText(Mark));
+    }
+
+    [Fact]
+    public void A_mark_that_cannot_be_read_counts_as_changed()
+    {
+        Quick().Save(Users);
+        File.WriteAllText(FilePath, "{ half");
+        Quick().Load(); // the mark is written
+        File.WriteAllText(FilePath, "{ half again");
+
+        using var held = new FileStream(Mark, FileMode.Open, FileAccess.Read, FileShare.None);
+        int waits = 0;
+        // Five waits belong to reading the mark, the sixth to replacing it.
+        var store = new JsonConfigStore(_dir) { Wait = _ => { if (++waits == 6) held.Dispose(); } };
+        store.Load();
+
+        Assert.Equal("changed", File.ReadAllText(Mark));
+        Assert.False(store.Unread);
+    }
+
+    [Fact]
+    public void A_second_damage_after_Slenders_own_save_is_not_a_change()
+    {
+        Quick().Save(SlenderConfig.Default);
+        File.WriteAllText(FilePath, "{ half");
+        var store = Quick();
+        store.Load();
+        store.SaveOwn(Users);
+        File.WriteAllText(FilePath, "{ half again");
+
+        Quick().Load();
+
+        Assert.Contains(Hash(FilePath), File.ReadAllText(Mark));
+    }
+
+    [Fact]
+    public void An_own_save_while_the_file_is_being_put_back_joins_the_mark()
+    {
+        var store = Quick();
+        store.Save(Users);
+        File.WriteAllText(Mark, Hash(FilePath));
+        File.Delete(FilePath);
+
+        store.SaveOwn(Users with { Keyboard = Users.Keyboard with { FnLock = !Users.Keyboard.FnLock } });
+
+        Assert.Contains(Hash(FilePath), File.ReadAllText(Mark));
+    }
+
+    [Fact]
+    public void An_own_save_after_an_edit_and_a_deleted_file_does_not_join_the_mark()
+    {
+        var store = Quick();
+        store.Save(Users);
+        File.WriteAllText(Mark, "changed");
+        File.Delete(FilePath);
+
+        store.SaveOwn(Users with { Keyboard = Users.Keyboard with { FnLock = !Users.Keyboard.FnLock } });
+
+        Assert.Equal("changed", File.ReadAllText(Mark));
+    }
+
+    [Fact]
+    public void Without_a_mark_an_own_save_writes_none()
+    {
+        Quick().SaveOwn(Users);
+
+        Assert.True(File.Exists(FilePath));
+        Assert.False(File.Exists(Mark));
+    }
+
+    [Fact]
+    public void A_missing_file_stays_defaults_even_with_a_copy()
+    {
+        Quick().Save(Users);
+        File.Delete(FilePath);
+        var store = Quick();
+
+        Assert.Same(SlenderConfig.Default, store.Load());
+        Assert.False(File.Exists(FilePath));
+        Assert.False(File.Exists(Mark));
+        Assert.Null(store.TakeNotice());
+    }
+
+    [Theory]
+    [InlineData("{ half", false)]
+    [InlineData("{\"version\":99}", true)]
+    public void A_restore_cut_off_after_the_move_is_finished_at_the_next_start(string broken, bool newer)
+    {
+        Quick().Save(Users);
+        string good = File.ReadAllText(FilePath);
+        // As a crash or a power cut leaves it: moved aside, the copy not yet in its place.
+        File.WriteAllText(FilePath + ".bad-1", broken);
+        File.Move(FilePath, FilePath + ".4242.restore.tmp");
+
+        var store = Quick();
+
+        Assert.Equal(Users.LaunchAtLogin, store.Load().LaunchAtLogin);
+        Assert.Equal(good, File.ReadAllText(FilePath));
+        Assert.Equal(good, File.ReadAllText(Copy));
+        Assert.Equal(new ConfigNotice(PutBack: true, Newer: newer), store.TakeNotice());
+        Assert.Empty(Directory.GetFiles(_dir, "*.restore.tmp"));
+    }
+
+    [Fact]
+    public void A_half_written_leftover_of_a_restore_is_never_put_back()
+    {
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(FilePath + ".4242.restore.tmp", "{\"version\":");
+        var store = Quick();
+
+        Assert.Same(SlenderConfig.Default, store.Load());
+        Assert.False(File.Exists(FilePath));
+        Assert.Null(store.TakeNotice());
+    }
+
+    [Fact]
+    public void A_restore_clears_what_an_older_one_left_behind()
+    {
+        Quick().Save(Users);
+        string old = FilePath + ".4242.restore.tmp";
+        File.WriteAllText(old, File.ReadAllText(FilePath));
+        File.WriteAllText(FilePath, "{ half");
+
+        Quick().Load();
+
+        Assert.False(File.Exists(old)); // or deleting config.json on purpose later would bring it back
+    }
+
+    [Fact]
+    public void A_copy_that_cannot_be_written_never_blocks_a_save()
+    {
+        Directory.CreateDirectory(Copy);
+        var logged = new List<string>();
+        var store = new JsonConfigStore(_dir) { Wait = _ => Assert.Fail("the copy waits for nothing"), Log = (m, _) => logged.Add(m) };
+
+        store.Save(Users);
+
+        Assert.Equal(Users.LaunchAtLogin, Store().Load().LaunchAtLogin);
+        Assert.Single(logged);
+        Assert.Empty(Directory.GetFiles(_dir, "*.tmp"));
+    }
+
+    public static TheoryData<string> Newer => new()
+    {
+        $"{{\"version\":{SlenderConfig.CurrentVersion + 1},\"profiles\":[]}}",
+        $"{{\"version\":{SlenderConfig.CurrentVersion + 1},\"profiles\":[{{\"bindings\":{{\"0x00C3\":{{\"type\":\"fromANewerSlender\"}}}}}}]}}",
+    };
+
+    [Theory]
+    [MemberData(nameof(Newer))]
+    public void A_file_from_a_newer_version_says_so_and_goes_back_to_the_copy(string newer)
+    {
+        Quick().Save(Users);
+        File.WriteAllText(FilePath, newer);
+        var store = Quick();
+
+        Assert.Equal(Users.LaunchAtLogin, store.Load().LaunchAtLogin);
+        Assert.Equal(new ConfigNotice(PutBack: true, Newer: true), store.TakeNotice());
+        Assert.Equal(newer, File.ReadAllText(Assert.Single(Bad)));
+
+        File.Delete(Copy);
+        File.WriteAllText(FilePath, newer);
+        store.Load();
+        Assert.Equal(new ConfigNotice(PutBack: false, Newer: true), store.TakeNotice());
     }
 
     [Fact]

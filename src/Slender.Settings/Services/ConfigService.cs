@@ -28,12 +28,20 @@ public sealed class ConfigService : IDisposable
     {
         _store = store;
         _queue = queue;
+        store.Log = (message, e) => CrashLog.Write(new IOException(message, e));
         Config = store.Load();
         _defaults = store.Unread;
         _watcher = new ConfigFileWatcher(store);
         _watcher.Changed += (_, config) => _queue.TryEnqueue(() => OnExternal(config));
         _watcher.PutAside += (_, _) => _queue.TryEnqueue(SaveAgain);
+        _watcher.Noticed += (_, _) => _queue.TryEnqueue(() => Noticed?.Invoke());
     }
+
+    /// <summary>Raised when config.json was moved aside while the window is open: <see cref="TakeNotice"/>.</summary>
+    public event Action? Noticed;
+
+    /// <summary>What to tell the user, given once; null when this program moved nothing aside.</summary>
+    public ConfigNotice? TakeNotice() => _store.TakeNotice();
 
     public SlenderConfig Config { get; private set; }
 

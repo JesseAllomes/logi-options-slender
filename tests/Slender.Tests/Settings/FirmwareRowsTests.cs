@@ -146,4 +146,36 @@ public class FirmwareRowsTests
         ];
         Assert.All(others, v => Assert.NotEqual(same, FirmwareRows.Signature(v)));
     }
+
+    private static readonly DateOnly Released = new(2026, 11, 3);
+    private static readonly DateTimeOffset Looked = new(2026, 12, 12, 1, 0, 0, TimeSpan.Zero);
+
+    private static string Line(FirmwarePageStatus? page, string? installed = "RBM 27.03.0019", DateTimeOffset? now = null) =>
+        FirmwareRows.PageLine(page, installed, now ?? At, Ten);
+
+    [Fact]
+    public void The_page_line_says_what_was_found_and_never_up_to_date()
+    {
+        Assert.Equal("First look within the hour.", Line(null));
+        Assert.Equal("First look within the hour.", Line(new(null, null, null, null)));
+        Assert.Equal("Logitech's page lists 27.3.19 (released 3 Nov 2026), looked at 12 Dec.", Line(new(Looked, "27.3.19", Released, null)));
+        Assert.Equal("Version 27.4.1 is out. You have 27.3.19.", Line(new(Looked, "27.4.1", Released, null)));
+        Assert.Equal("Logitech's page lists 27.4.1 (released 3 Nov 2026), looked at 12 Dec.", Line(new(Looked, "27.4.1", Released, null), null));
+    }
+
+    [Fact]
+    public void A_failed_look_or_an_old_release_says_it_could_not_check()
+    {
+        const string since = "Couldn't check since 12 Dec. Use Release notes.";
+        Assert.Equal(since, Line(new(null, null, null, Looked)));
+        Assert.Equal(since, Line(new(At, "27.4.1", Released, Looked)));
+        Assert.Equal(since, Line(new(Looked, "27.4.1", Released, null), now: new DateTimeOffset(2027, 11, 4, 0, 0, 0, TimeSpan.Zero)));
+    }
+
+    [Fact]
+    public void The_switch_says_what_it_asks_and_nothing_about_a_keyboard()
+    {
+        Assert.Equal("Check Logitech's page for new firmware", FirmwareRows.PageSwitchTitle);
+        Assert.Equal("Once a week, MX Master 4 only. Asks support.logi.com and sends nothing about you or your devices.", FirmwareRows.PageSwitchText);
+    }
 }

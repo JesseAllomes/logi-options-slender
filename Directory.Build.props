@@ -7,5 +7,14 @@
     <InvariantGlobalization>true</InvariantGlobalization>
     <Company>Slender</Company>
     <Product>Slender</Product>
+    <!-- No local path in published files (scripts/Test-NoLocalPath.ps1 checks). The compiler writes these names instead of the
+         source folder and, for packages and the SDK, the user profile. The first match wins, so the repo comes first. -->
+    <PathMap>$(MSBuildThisFileDirectory)=/_/,$(USERPROFILE)\=/_user/,$(PathMap)</PathMap>
+    <!-- SourceLink would write the real source folder into each .pdb, past PathMap. -->
+    <EnableSourceLink>false</EnableSourceLink>
   </PropertyGroup>
+  <ItemGroup>
+    <!-- NativeAOT: the native linker records only the .pdb's file name in the exe, not the folder it was built in. -->
+    <LinkerArg Include="/PDBALTPATH:%25_PDB%25" />
+  </ItemGroup>
 </Project>

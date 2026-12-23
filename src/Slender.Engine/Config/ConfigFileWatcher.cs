@@ -50,6 +50,9 @@ public sealed class ConfigFileWatcher : IDisposable
     /// </summary>
     public event EventHandler? PutAside;
 
+    /// <summary>Raised when the store has something to tell the user (<see cref="JsonConfigStore.TakeNotice"/>).</summary>
+    public event EventHandler? Noticed;
+
     /// <summary>Call right after this process saved, so the resulting file event is not treated as an external change.</summary>
     public void NoteOwnWrite()
     {
@@ -67,6 +70,28 @@ public sealed class ConfigFileWatcher : IDisposable
         {
             _handedOn = false;
             _store.Adopted();
+        }
+    }
+
+    /// <summary>
+    /// True when config.json is missing or says what the program runs on, so a save by the program itself replaces nothing newer. False while a
+    /// change waits to be taken up, and when the file cannot be read now.
+    /// </summary>
+    public bool RunsOnFile()
+    {
+        string? text;
+        try
+        {
+            text = ReadText();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+
+        lock (_gate)
+        {
+            return !_handedOn && (text is null || text == _lastText); // a missing file says nothing newer
         }
     }
 
@@ -103,7 +128,7 @@ public sealed class ConfigFileWatcher : IDisposable
             }
         }
 
-        ConfigRead read = _store.Read(out SlenderConfig config);
+        ConfigRead read = _store.Read(out SlenderConfig config, out string? now);
         if (read == ConfigRead.Unread)
         {
             _store.Hold();
@@ -111,20 +136,34 @@ public sealed class ConfigFileWatcher : IDisposable
             return;
         }
 
+        bool handOn, running;
         lock (_gate)
         {
-            _lastText = text;
-            _handedOn |= read == ConfigRead.Read;
+            running = _lastText is not null && !_store.OnDefaults; // the program runs on a real file's settings
+            // A good copy put back is only news to a program that does not run on settings of its own.
+            handOn = read == ConfigRead.Read || (read == ConfigRead.Broken && now is not null && !running);
+            _lastText = now ?? text; // what was put back is not a change made elsewhere
+            _handedOn |= handOn;
         }
 
         // Broken or gone: what is running stays. Defaults are never handed on as the user's settings.
-        if (read == ConfigRead.Read)
+        if (handOn)
         {
             Changed?.Invoke(this, config);
         }
         else if (read == ConfigRead.Broken && !_store.OnDefaults)
         {
+            if (running)
+            {
+                _store.NoteRunningKept();
+            }
+
             PutAside?.Invoke(this, EventArgs.Empty);
+        }
+
+        if (_store.HasNotice)
+        {
+            Noticed?.Invoke(this, EventArgs.Empty);
         }
     }
 

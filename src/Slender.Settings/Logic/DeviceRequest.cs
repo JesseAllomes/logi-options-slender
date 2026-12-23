@@ -1,11 +1,14 @@
+using Slender.Engine.Firmware;
+
 namespace Slender.Settings.Logic;
 
 /// <summary>Where <c>--device &lt;id&gt;</c> opens Settings: a mouse or keyboard page, or the headset page.</summary>
-public readonly record struct DeviceTarget(DeviceKind? Kind, bool Headset, bool Buds = false);
+public readonly record struct DeviceTarget(DeviceKind? Kind, bool Headset, bool Buds = false, bool Firmware = false);
 
 /// <summary>
 /// <c>Slender.Settings --device &lt;id&gt;</c> opens Settings at that device (ids as in status.json: "mx-master-4",
 /// "ergo-k860", "yealink-wh64"). Other apps (a dashboard showing battery levels) use it to link straight to a device.
+/// "firmware" is not a device: it opens General at the Firmware section (the tray's firmware balloon).
 /// A second launch hands the id to the running Settings through a small file, then signals it to come to the front.
 /// </summary>
 public static class DeviceRequest
@@ -36,6 +39,7 @@ public static class DeviceRequest
         DeviceIds.Keyboard => new DeviceTarget(DeviceKind.Keyboard, false),
         DeviceIds.Headset => new DeviceTarget(null, true),
         DeviceIds.Buds => new DeviceTarget(null, false, true),
+        FirmwarePage.SettingsTarget => new DeviceTarget(null, false, Firmware: true),
         _ => null,
     };
 
@@ -75,5 +79,5 @@ public static class DeviceRequest
     }
 
     private static string? Known(string? id) =>
-        id?.Trim().ToLowerInvariant() is DeviceIds.Mouse or DeviceIds.Keyboard or DeviceIds.Headset or DeviceIds.Buds ? id.Trim().ToLowerInvariant() : null;
+        id?.Trim().ToLowerInvariant() is DeviceIds.Mouse or DeviceIds.Keyboard or DeviceIds.Headset or DeviceIds.Buds or FirmwarePage.SettingsTarget ? id.Trim().ToLowerInvariant() : null;
 }

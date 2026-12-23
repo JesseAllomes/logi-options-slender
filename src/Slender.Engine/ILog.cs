@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 
+[assembly: InternalsVisibleTo("Slender.Settings")]
 [assembly: InternalsVisibleTo("Slender.Tests")]
 
 namespace Slender.Engine;
