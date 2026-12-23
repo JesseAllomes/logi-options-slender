@@ -74,7 +74,7 @@ public sealed class ConfigFileWatcher : IDisposable
     }
 
     /// <summary>
-    /// True when config.json is missing or says what the program runs on, so a save by the program itself replaces nothing newer. False while a
+    /// True when config.json is missing (with no restore waiting) or says what the program runs on, so a save by the program itself replaces nothing newer. False while a
     /// change waits to be taken up, and when the file cannot be read now.
     /// </summary>
     public bool RunsOnFile()
@@ -89,9 +89,12 @@ public sealed class ConfigFileWatcher : IDisposable
             return false;
         }
 
+        // A missing file says nothing newer, unless the user's settings are still waiting to be put there.
+        bool waiting = text is null && _store.OnDefaults && _store.RestoreWaits();
+
         lock (_gate)
         {
-            return !_handedOn && (text is null || text == _lastText); // a missing file says nothing newer
+            return !_handedOn && (text is null ? !waiting : text == _lastText);
         }
     }
 
@@ -112,12 +115,13 @@ public sealed class ConfigFileWatcher : IDisposable
 
         lock (_gate)
         {
-            if (_disposed || text is null)
+            // No file, while on defaults: the store may still have a restore to finish.
+            if (_disposed || (text is null && !_store.OnDefaults))
             {
                 return;
             }
 
-            if (text == _lastText)
+            if (text is not null && text == _lastText)
             {
                 if (!_handedOn)
                 {
@@ -133,6 +137,11 @@ public sealed class ConfigFileWatcher : IDisposable
         {
             _store.Hold();
             Schedule(Again);
+            if (_store.HasNotice)
+            {
+                Noticed?.Invoke(this, EventArgs.Empty);
+            }
+
             return;
         }
 
