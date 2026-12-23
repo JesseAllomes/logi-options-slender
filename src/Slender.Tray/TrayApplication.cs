@@ -1009,6 +1009,7 @@ public sealed class TrayApplication : IDisposable
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             // Non-fatal: the saved preference stays; the next change retries.
+            ShowError("Could not change the launch-at-login setting.");
         }
     }
 
@@ -1503,23 +1504,7 @@ public sealed class TrayApplication : IDisposable
 
     private void OnLaunchClicked(bool wanted)
     {
-        try
-        {
-            if (wanted)
-            {
-                _startup.Enable();
-            }
-            else
-            {
-                _startup.Disable();
-            }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            ShowError("Could not change the launch-at-login setting.");
-            return;
-        }
-
+        // The start entry is set once the click is saved (SyncStartup), so a click that is lost or not saved leaves it alone.
         Follow(_waitingEdits.Click(ClickKind.Launch, c => c with { LaunchAtLogin = wanted }));
     }
 

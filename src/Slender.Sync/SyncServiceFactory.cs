@@ -6,14 +6,31 @@ namespace Slender.Sync;
 public sealed class FileConfigFile : IConfigFile
 {
     private readonly string _path;
+    private readonly Func<byte[], bool>? _usable;
 
-    public FileConfigFile(string path)
+    public FileConfigFile(string path, Func<byte[], bool>? usable = null)
     {
         _path = path;
+        _usable = usable;
     }
 
-    /// <summary>Null only when there is no file. A held or refused one throws, so a sync ends there instead of taking this PC for a new one.</summary>
+    /// <summary>
+    /// Null only when there is no file and no settings restore waits. A held or refused one throws, so a sync ends there instead of
+    /// taking this PC for a new one. A waiting restore throws too: a cloud copy pulled into its place would drop this PC's edits
+    /// that never reached the cloud.
+    /// </summary>
     public byte[]? Read()
+    {
+        if (ReadFile() is { } content)
+        {
+            return content;
+        }
+
+        ThrowIfRestoreWaits();
+        return ReadFile(); // the restore may have finished in between
+    }
+
+    private byte[]? ReadFile()
     {
         try
         {
@@ -22,6 +39,43 @@ public sealed class FileConfigFile : IConfigFile
         catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
         {
             return null;
+        }
+    }
+
+    /// <summary>Throws while a copy beside the missing file waits to be put back: one that can be used, or that cannot be read now.</summary>
+    private void ThrowIfRestoreWaits()
+    {
+        string folder = Path.GetDirectoryName(Path.GetFullPath(_path))!;
+        string[] copies;
+        try
+        {
+            copies = Directory.Exists(folder) ? Directory.GetFiles(folder, Path.GetFileName(_path) + ".*.restore.tmp") : [];
+        }
+        catch (DirectoryNotFoundException)
+        {
+            return;
+        }
+
+        foreach (string copy in copies)
+        {
+            try
+            {
+                byte[] bytes = File.ReadAllBytes(copy);
+                if (_usable is not null && !_usable(bytes))
+                {
+                    continue;
+                }
+            }
+            catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+            {
+                continue; // gone since it was listed
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // There and cannot be read: it waits.
+            }
+
+            throw new IOException("Your last good settings are still being put back; nothing was synced.");
         }
     }
 
@@ -86,7 +140,7 @@ public static class SyncServiceFactory
     public static SyncService Create(Func<byte[], bool> usable)
     {
         SyncSettings settings = SyncSettings.LoadDefault();
-        var file = new FileConfigFile(SyncPaths.ConfigFile);
+        var file = new FileConfigFile(SyncPaths.ConfigFile, usable);
         var restored = new FileRestoredMark(Path.Combine(Path.GetDirectoryName(SyncPaths.ConfigFile)!, "config.restored"));
         if (!settings.IsConfigured)
         {

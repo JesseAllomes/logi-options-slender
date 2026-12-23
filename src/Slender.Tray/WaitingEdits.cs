@@ -5,7 +5,7 @@ namespace Slender.Tray;
 /// <summary>What the tray does after a menu click, or after looking at the waiting ones again.</summary>
 /// <param name="Waiting">Keep the timer running.</param>
 /// <param name="NotSaved">Tell the user these clicks were not saved; None for nothing to tell.</param>
-/// <param name="SyncStartup">Set the launch-at-login entry to what the settings say.</param>
+/// <param name="SyncStartup">Set the launch-at-login entry to what the settings say: only after a launch click was saved.</param>
 internal readonly record struct EditResult(bool Waiting, ClickKind NotSaved = ClickKind.None, bool SyncStartup = false);
 
 /// <summary>The menu clicks that change a setting.</summary>
@@ -31,7 +31,7 @@ internal sealed class WaitingEdits(Func<bool> runsOnFile, Func<SlenderConfig> cu
         {
             if (runsOnFile())
             {
-                return save(edit(current())) ? default : new(false, kind, kind == ClickKind.Launch);
+                return save(edit(current())) ? new(false, SyncStartup: kind == ClickKind.Launch) : new(false, kind);
             }
 
             _since = nowMs();
@@ -59,7 +59,7 @@ internal sealed class WaitingEdits(Func<bool> runsOnFile, Func<SlenderConfig> cu
         if (!saved && nowMs() - _since < GiveUpMs) return new(true);
 
         _edits.Clear();
-        return new(false, saved ? ClickKind.None : kinds, kinds.HasFlag(ClickKind.Launch));
+        return saved ? new(false, SyncStartup: kinds.HasFlag(ClickKind.Launch)) : new(false, kinds);
     }
 }
 

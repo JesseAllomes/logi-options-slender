@@ -85,7 +85,7 @@ public sealed class WaitingEditsTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void A_waited_launch_click_syncs_the_startup_entry(bool givenUp)
+    public void A_waited_launch_click_sets_the_startup_entry_only_once_saved(bool givenUp)
     {
         var edits = Create();
         _free = false;
@@ -94,22 +94,22 @@ public sealed class WaitingEditsTests
         if (givenUp) _now += 10_000;
         else _free = true;
 
-        Assert.Equal(new EditResult(false, givenUp ? ClickKind.Launch | ClickKind.Haptics : ClickKind.None, SyncStartup: true), edits.Look());
+        Assert.Equal(new EditResult(false, givenUp ? ClickKind.Launch | ClickKind.Haptics : ClickKind.None, SyncStartup: !givenUp), edits.Look());
         Assert.False(edits.Look().SyncStartup);
     }
 
     [Theory]
-    [InlineData(ClickKind.Haptics, false)]
-    [InlineData(ClickKind.Launch, true)]
-    public void A_click_that_fails_at_once_is_told(ClickKind kind, bool sync)
+    [InlineData(ClickKind.Haptics)]
+    [InlineData(ClickKind.Launch)]
+    public void A_click_that_fails_at_once_is_told(ClickKind kind)
     {
         _saves = false;
-        Assert.Equal(new EditResult(false, kind, sync), Create().Click(kind, HapticsOff));
+        Assert.Equal(new EditResult(false, kind), Create().Click(kind, HapticsOff));
     }
 
     [Fact]
-    public void A_click_saved_at_once_leaves_the_startup_entry_alone() =>
-        Assert.Equal(new EditResult(false), Create().Click(ClickKind.Launch, LaunchOff));
+    public void A_launch_click_saved_at_once_sets_the_startup_entry() =>
+        Assert.Equal(new EditResult(false, SyncStartup: true), Create().Click(ClickKind.Launch, LaunchOff));
 
     [Fact]
     public void A_save_that_fails_while_an_edit_waits_is_tried_again()
@@ -134,7 +134,7 @@ public sealed class WaitingEditsTests
         _free = true;
         _saves = false;
         _now += 10_000;
-        Assert.Equal(new EditResult(false, ClickKind.Launch, SyncStartup: true), edits.Look());
+        Assert.Equal(new EditResult(false, ClickKind.Launch), edits.Look());
         _saves = true;
         Assert.Equal(new EditResult(false), edits.Look());
         Assert.Empty(_saved);

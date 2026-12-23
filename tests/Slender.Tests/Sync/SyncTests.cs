@@ -733,11 +733,63 @@ public sealed class SyncRestoredTests : IDisposable
         Assert.Equal(Theirs, Cloud);
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)] // the cloud changed too
+    [InlineData(true, false)] // the waiting copy is held by another program
+    public async Task A_waiting_restore_stops_sync_until_it_is_finished(bool held, bool cloudChanged)
+    {
+        JsonConfigStore store = Store();
+        store.Save(With(3));
+        await Real().SyncNowAsync();
+        store.Save(With(5)); // never reached the cloud
+        byte[] own = File.ReadAllBytes(store.FilePath);
+        string waiting = store.FilePath + ".4242.restore.tmp";
+        File.Move(store.FilePath, waiting);
+        if (cloudChanged) _graph.SetRemote(Theirs);
+        byte[] manifest = File.ReadAllBytes(ManifestPath);
+        string etag = _graph.Remote!.ETag;
+        int puts = _graph.Puts;
+
+        using (held ? new FileStream(waiting, FileMode.Open, FileAccess.Read, FileShare.None) : null)
+        {
+            Assert.Equal(SyncOutcome.Failed, (await Real().SyncNowAsync()).Outcome);
+        }
+
+        Assert.False(File.Exists(store.FilePath));
+        Assert.Equal(own, File.ReadAllBytes(waiting));
+        Assert.Equal(puts, _graph.Puts);
+        Assert.Equal(etag, _graph.Remote!.ETag);
+        Assert.Empty(_graph.Backups);
+        Assert.Equal(manifest, File.ReadAllBytes(ManifestPath));
+
+        File.Move(waiting, store.FilePath); // the restore finished
+
+        Assert.Equal(cloudChanged ? SyncOutcome.ConflictKeptLocal : SyncOutcome.Pushed, (await Real().SyncNowAsync()).Outcome);
+        Assert.Equal(own, File.ReadAllBytes(store.FilePath));
+        Assert.Equal(own, _graph.Remote!.Content);
+        string[] backed = cloudChanged ? [Theirs] : [];
+        Assert.Equal(backed, Backed);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("{ half")] // a waiting copy that cannot be used does not count
+    public async Task No_settings_file_and_no_usable_waiting_copy_takes_the_cloud_copy(string? waiting)
+    {
+        Directory.CreateDirectory(_dir);
+        if (waiting is not null) File.WriteAllText(Path.Combine(_dir, "config.json.4242.restore.tmp"), waiting);
+        _graph.SetRemote(Theirs);
+
+        Assert.Equal(SyncOutcome.Pulled, (await Real().SyncNowAsync()).Outcome);
+        Assert.Equal(Theirs, File.ReadAllText(Path.Combine(_dir, "config.json")));
+    }
+
     // The next three run the real settings store, file and mark together, as the programs do.
 
     private JsonConfigStore Store() => new(_dir) { Wait = _ => { } };
 
-    private SyncService Real() => Create(new FileConfigFile(Path.Combine(_dir, "config.json")), new FileRestoredMark(Path.Combine(_dir, "config.restored")));
+    private SyncService Real() => Create(new FileConfigFile(Path.Combine(_dir, "config.json"), JsonConfigStore.CanUse), new FileRestoredMark(Path.Combine(_dir, "config.restored")));
 
     private static SlenderConfig With(int columns) => SlenderConfig.Default with { Excel = new ExcelSettings(true, columns) };
 

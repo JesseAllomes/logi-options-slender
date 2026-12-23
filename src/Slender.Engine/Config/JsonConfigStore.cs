@@ -510,7 +510,8 @@ public sealed class JsonConfigStore : IConfigStore
     {
         ArgumentNullException.ThrowIfNull(config);
         // With no file, only a program on defaults is held back: one on good settings of its own must still be able to save them.
-        if ((Unread && File.Exists(FilePath)) || (_onDefaults && RestoreWaits()))
+        // The waiting copy is asked for first: another program may be moving it to config.json, and then the file is there for the second question.
+        if ((_onDefaults && RestoreWaits()) || (Unread && File.Exists(FilePath)))
         {
             throw new IOException("config.json could not be read yet, so it is not written over.");
         }
