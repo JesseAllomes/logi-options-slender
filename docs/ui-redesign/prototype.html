@@ -48,14 +48,14 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
 .s-done{color:var(--ok)}.s-running{color:var(--mark)}.s-needs{color:var(--warn)}.s-problem{color:var(--danger)}.s-asleep,.s-late,.s-unconfirmed,.s-idle{color:var(--muted)}
 
 /* rail */
-#rail{display:flex;flex-direction:column;gap:3px;padding:6px;border-right:1px solid var(--rule);overflow:auto;scrollbar-width:none;z-index:2}
+#rail{display:flex;flex-direction:column;gap:3px;padding:6px 3px;border-right:1px solid var(--rule);overflow:auto;scrollbar-width:none;z-index:2}
 .dev{display:flex;flex-direction:column;align-items:center;gap:1px;padding:4px 0 3px;border-radius:7px;text-align:center;font-size:12px;line-height:15px;color:var(--muted);flex:none;border:1px solid transparent}
 .dev .pic{height:34px;width:64px;display:flex;align-items:center;justify-content:center;gap:4px;transition:transform .16s}
-.dev img{max-height:34px;max-width:60px;display:block}
+.dev img{max-height:34px;max-width:60px;display:block;background:var(--plate);border-radius:4px}
 .dev:hover{background:var(--paper2)}
 .dev:hover .pic{transform:scale(1.06)}
 .dev .nm{color:var(--ink);font-weight:600}
-.dev .st{font-weight:400;gap:3px}.dev .st svg.i{width:12px;height:12px}
+.dev .st{font-weight:400;gap:2px;white-space:nowrap}.dev .st svg.i{width:12px;height:12px}
 .dev[aria-current=page]{background:var(--paper3);border-color:var(--edge);border-left:3px solid var(--mark)}
 .dev.away .pic{opacity:.45}
 .dev.gear{margin-top:auto}
@@ -69,6 +69,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
 #apps [role=radio]:hover{color:var(--ink);background:var(--paper2)}
 #apps [aria-checked=true]{background:var(--paper3);color:var(--ink);border-bottom-color:var(--mark);font-weight:600}
 #apps .note{color:var(--muted);font-size:13px;min-height:32px;display:flex;align-items:center}
+#apps .legend{display:flex;gap:6px;margin-left:8px;font-size:12px}
 #apps .cmp{margin-left:auto;font-size:13px}
 #say{font:800 17px/1.3 var(--head);margin:0;padding:8px 16px 4px;min-height:56px;flex:none;text-wrap:balance}
 #say:empty{display:none}
@@ -89,7 +90,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
 .chip{min-height:32px;background:var(--paper2);border-color:var(--rule);display:flex;align-items:center;gap:8px;font-size:13px;width:100%;line-height:1.2}
 .chip .n{color:var(--muted);white-space:nowrap}
 .chip .a{margin-left:auto;font-weight:600;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.chip .own{flex:none;width:7px;height:7px;border:1px solid var(--mark);background:var(--mark);transform:rotate(45deg)}
+.own{display:inline-block;width:7px;height:7px;border:1px solid var(--mark);background:var(--mark);transform:rotate(45deg)}
 .chip.sub{width:calc(100% - 18px);margin-left:18px}
 .chip:hover,.chip.hot{border-color:var(--mark)}
 .chip[aria-pressed=true]{background:var(--paper3);border:2px solid var(--mark)}
@@ -116,7 +117,6 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
 #end h2{font:800 15px/1.25 var(--head);margin:0 0 4px;overflow-wrap:anywhere}
 #end p{margin:0;font-size:13px;display:flex;gap:7px;align-items:flex-start}
 #end p svg.i{margin-top:1px}
-#end .row2{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
 #end.s-done{border-color:var(--ok)}#end.s-problem{border-color:var(--danger);border-width:2px}#end.s-needs{border-color:var(--warn);border-width:2px}#end.s-asleep,#end.s-late,#end.s-unconfirmed{border-style:dashed}
 #end p.st{font-weight:600}
 #pick{display:flex;flex-direction:column;min-height:0;flex:1}
@@ -165,6 +165,7 @@ input[type=range]{width:150px;height:32px;margin:0;accent-color:var(--mark)}
 .tabs{display:flex;gap:2px;flex-wrap:wrap;border-bottom:1px solid var(--rule);margin-top:4px}
 .tabs button{color:var(--muted);border-radius:6px 6px 0 0;border-bottom:2px solid transparent}
 .tabs [aria-checked=true]{color:var(--ink);font-weight:600;border-bottom-color:var(--mark)}
+.row2{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
 .steps{display:flex;gap:16px;flex-wrap:wrap;margin:8px 0;font-size:13px;padding:0;list-style:none}
 .steps li{display:flex;gap:6px;align-items:center;color:var(--muted)}
 .steps li.now{color:var(--ink);font-weight:700}
@@ -201,7 +202,11 @@ input[type=range]{width:150px;height:32px;margin:0;accent-color:var(--mark)}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 @media (forced-colors:active){
   .primary,.seg [aria-checked=true]{forced-color-adjust:none;background:Highlight;color:HighlightText;border-color:Highlight}
-  #photo{forced-color-adjust:none}
+  #photo,.dev img{forced-color-adjust:none}
+  .opt:not(.cur):not([aria-selected=true]),.dev:not([aria-current=page]),#apps [aria-checked=false],.tabs [aria-checked=false]{border-color:Canvas}
+  .opt[aria-selected=true]{border-block-color:Canvas;border-right-color:Canvas;border-left-color:Highlight}
+  .dev[aria-current=page],.chip[aria-pressed=true]{border-color:Highlight}
+  .opt.cur{border-color:Highlight}
   .dot,.runner{forced-color-adjust:none}
   .dot{background:Canvas;border-color:Highlight}
   .dot.on,.dot.lit{background:Highlight;border-color:CanvasText}
@@ -350,11 +355,11 @@ function wire(){
   const dotOf=p=>$(`#photo .dot[data-id="${p.sub?"ges":p.id}"]`);
   if(S.dev==="mouse")for(const p of DEV.mouse.parts){if(p.sub||p.id===S.sel)continue;const d=dotOf(p),ch=$(`.chip[data-id="${p.id}"]`);if(d&&ch){const a=box(d),b=box(ch);add("lead",`M${a.x} ${a.y}${curve(a.x,a.y,b.l,b.y)}`,p.id)}}
   const p=part();if(!p)return;const d=dotOf(p),ch=$(`.chip[data-id="${p.id}"]`);if(!d||!ch)return;
-  const a=box(d),b=box(ch),s=stateOf(curKey()),cls="main s-"+s,endY=end.t+26;
+  const a=box(d),b=box(ch),top=keys?box($("#chips")).t:0,s=stateOf(curKey()),cls="main s-"+s,endY=end.t+26;
+  const view=$("#page")&&box($("#page"));if(view&&(b.t<view.t||b.t>view.t+$("#page").clientHeight-20))return; // label scrolled away
   if(keys){const first=DEV.keyboard.parts.indexOf(p)<8,x=first?b.r+20:b.l-20,side=first?b.r:b.l;
-    add(cls,`M${a.x} ${a.y}C${a.x} ${a.y+50} ${x} ${b.y-60} ${x} ${b.y}L${side} ${b.y}`);
+    add(cls,`M${a.x} ${a.y}C${a.x} ${a.y+40} ${x} ${top-44} ${x} ${top}L${x} ${b.y}L${side} ${b.y}`);
     add(cls,`M${a.x} ${a.y}C${a.x+60} ${a.y-34} ${end.l-80} ${endY} ${end.l} ${endY}`);}
-  else if(S.dev==="headset")add(cls,`M${a.x} ${a.y}C${a.x+90} ${a.y+40} ${end.l-200} ${endY} ${end.l} ${endY}`);
   else{add(cls,`M${a.x} ${a.y}${curve(a.x,a.y,b.l,b.y)}`);add(cls,`M${b.r} ${b.y}${curve(b.r,b.y,end.l,endY)}`)}
   if(s==="problem"){const x=end.l-12,y=endY;add("cut",`M${x-5} ${y-7}l10 14M${x+5} ${y-7}l-10 14`)}
 }
@@ -377,16 +382,16 @@ function now(){
   const k=curKey(),d=S.dev,v=DEV[d];let s="done",text="Your setups are live. Nothing needs you.",act="";
   if(S.ask){s="needs";text=`Confirm the change to ${S.ask.label}, on the right.`}
   else if(k){
-    s=stateOf(k);const p=part(),your=v?.your||"your mouse",n=nameOf(k),note=S.note;
+    s=stateOf(k);const p=part(),your=v?.your||"your mouse",n=nameOf(k),note=S.note,many=d==="buds";
     if(s==="done")text=note||(S.st[k]?`Live on ${your}: ${sentence(k)}.`:`Live on ${your}. Nothing needs you.`);
     if(s==="running")text=`Sending your change to ${your}.`;
-    if(s==="late")text=`${cap(your)} is slow to answer. Your change is saved.`;
-    if(s==="unconfirmed")text=`Saved, not confirmed. ${cap(your)} has not answered yet.`;
-    if(s==="asleep")text=`Saved. Starts when ${your} wakes.`;
+    if(s==="late")text=`${cap(your)} ${many?"are":"is"} slow to answer. Your change is saved.`;
+    if(s==="unconfirmed")text=`Saved, not confirmed. ${cap(your)} ${many?"have":"has"} not answered yet.`;
+    if(s==="asleep")text=`Saved. Starts when ${your} wake${many?"":"s"}.`;
     if(s==="needs"){text="Slender isn't running. Your change is saved.";act=btn("primary","start",'data-do="start"',"Start Slender")}
-    if(s==="problem"){text=`${n} was not saved. ${cap(your)} still has the old choice.`;act=btn("primary","retry",'data-do="retry"',"Try again")}
+    if(s==="problem"){text=`${n} was not saved. ${cap(your)} still ${many?"have":"has"} the old choice.`;act=btn("primary","retry",'data-do="retry"',"Try again")}
   }
-  if(s==="done"&&S.sim==="asleep"&&!awake(d)){s="asleep";text=`${cap(v.your)} is asleep. Changes start when it wakes.`}
+  if(s==="done"&&S.sim==="asleep"&&!awake(d)){s="asleep";text=d==="buds"?"Your buds are asleep. Changes start when they wake.":`${cap(v.your)} is asleep. Changes start when it wakes.`}
   if(s==="done"&&S.sim==="needs"){s="needs";text="Slender isn't running, so buttons do their normal jobs.";act=btn("primary","start",'data-do="start"',"Start Slender")}
   if(s==="done"&&S.fw&&!(d==="settings"&&S.tab==="General")){s="needs";text="Firmware update not finished.";act=btn("quiet","gofw",'data-do="gofw"',"Show it")}
   put($("#nowtext"),`<strong class="st s-${s}">${MARK[s]}${WORD[s]}</strong><span>${esc(text)}</span>`);
@@ -400,7 +405,7 @@ function sentence(k){
 }
 function apps(){
   const el=$("#apps");
-  if(S.dev==="mouse"||S.dev==="keyboard")put(el,`<div role="radiogroup" aria-label="App">${APPS.map(a=>btn("",`app-${a[0]}`,`role="radio" aria-checked="${S.app===a[0]}" data-app="${a[0]}"`,a[1])).join("")}</div>`+(S.dev==="mouse"?btn("quiet cmp","cmp",'data-do="compare"',"Compare apps"):""));
+  if(S.dev==="mouse"||S.dev==="keyboard")put(el,`<div role="radiogroup" aria-label="App">${APPS.map(a=>btn("",`app-${a[0]}`,`role="radio" aria-checked="${S.app===a[0]}" data-app="${a[0]}"`,a[1])).join("")}</div>`+(S.app!=="all"?`<span class="note legend"><span class="own" aria-hidden="true"></span>Set only in ${appName(S.app)}</span>`:"")+(S.dev==="mouse"?btn("quiet cmp","cmp",'data-do="compare"',"Compare apps"):""));
   else put(el,`<span class="note">${S.dev==="settings"?"Settings":"The same in every app"}</span>`);
 }
 function say(){
@@ -465,18 +470,18 @@ const FW=[null,
 function firmware(){
   if(!S.fw)return`<div class="set"><div class="t"><b>Update firmware</b><small>Slender switches Logi Options+ on and opens it. You update the firmware there. Windows asks for admin permission first.</small></div>${btn("primary","fw0",'data-fw="1"',"Update firmware")}</div>`;
   const [title,text,acts]=FW[S.fw],at=S.fw>4?3:S.fw-1,names=["Get Options+ ready","Update","Check","Remove"];
-  return`<ol class="steps" aria-label="Update steps">${names.map((n,i)=>{const s=i<at?"ok":i===at?"now":"";return`<li class="${s}" ${s==="now"?'aria-current="step"':""}>${i<at?MARK.done:i===at?MARK.running:MARK.idle}${n}<span class="sr">, ${i<at?"done":i===at?"now":"waiting"}</span></li>`}).join("")}</ol><p><b>${title}</b></p><p>${text}</p><div class="seg">${acts.map((a,i)=>btn(i?"quiet":"primary",`fwa${i}`,`data-fw="${a[1]}"`,a[0])).join("")}${S.fw<4?btn("quiet","fwstop",'data-fw="0"',"Stop following this update"):""}</div>`;
+  return`<ol class="steps" aria-label="Update steps">${names.map((n,i)=>{const s=i<at?"ok":i===at?"now":"";return`<li class="${s}" ${s==="now"?'aria-current="step"':""}>${i<at?MARK.done:i===at?MARK.running:MARK.idle}${n}<span class="sr">, ${i<at?"done":i===at?"now":"waiting"}</span></li>`}).join("")}</ol><p><b>${title}</b></p><p>${text}</p><div class="row2">${acts.map((a,i)=>btn(i?"quiet":"primary",`fwa${i}`,`data-fw="${a[1]}"`,a[0])).join("")}${S.fw<4?btn("quiet","fwstop",'data-fw="0"',"Stop following this update"):""}</div>`;
 }
 function endCard(){
   const e=$("#end"),k=curKey(),p=part(),d=S.dev;let h,s="idle";
-  const h1=S.hist.at(-1),undo=h1?btn("quiet","undo",`data-do="undo" title="Undo ${esc(h1.what)} (Ctrl+Z)" aria-label="Undo ${esc(h1.what)}"`,"Undo"):"";
+  const h1=S.hist.at(-1)?.dev===d?S.hist.at(-1):null,undo=h1?btn("quiet","undo",`data-do="undo" title="Undo ${esc(h1.what)} (Ctrl+Z)" aria-label="Undo ${esc(h1.what)}"`,"Undo"):"";
   if(S.ask){s="needs";h=`<h2>Change to ${esc(S.ask.value)}?</h2><p>${MARK.needs}<span>${S.ask.text}</span></p><div class="row2">${btn("primary","ask-yes",'data-do="yes"',"Change")}${btn("quiet","ask-no",'data-do="no"',"Cancel")}</div>`}
   else if(!k){s=S.sim==="asleep"&&!awake(d)?"asleep":"idle";h=`<h2>${d==="mouse"||d==="keyboard"?"Nothing picked yet":"No changes yet"}</h2><p><span class="note">${d==="mouse"?"Pick a button to see what it does.":d==="keyboard"?"Pick a key to see what it does.":"Each change shows here, with Undo."}</span></p>${undo?`<div class="row2">${undo}</div>`:""}`}
   else{
     s=stateOf(k);const [kd,,id]=k.split("|");const x=p?null:kd==="settings"?[...GEN,...flat("calls")].find(y=>y.id===id):setting(kd,id);
     const title=p?info(val(p))[0]:x?`${x.label}: ${x.val}`:"";const your=DEV[kd]?.your||"this PC";
-    const line={done:`Done. Live on ${your}`,running:`Running. Sending to ${your}`,late:"Running, late. Saved, still waiting",unconfirmed:"Saved, not confirmed",asleep:`Saved. Starts when ${your} wakes`,needs:"Needs you. Saved, Slender isn't running",problem:"Problem. Not saved"}[s];
-    h=`<h2>${esc(title)}</h2><p class="st s-${s}">${MARK[s]}<span>${line}</span></p>${s==="problem"?`<p>The old choice still works. Press Try again.</p>`:""}${S.note&&s==="done"?`<p>${esc(S.note)}</p>`:""}${undo?`<div class="row2">${undo}</div>`:""}`;
+    const line={done:`Done. Live on ${your}`,running:`Running. Sending to ${your}`,late:"Running, late. Saved, still waiting",unconfirmed:"Saved, not confirmed",asleep:`Saved. Starts when ${your} wake${kd==="buds"?"":"s"}`,needs:"Needs you. Saved, Slender isn't running",problem:"Problem. Not saved"}[s];
+    h=`<h2>${esc(title)}</h2><p class="st s-${s}">${MARK[s]}<span>${line}</span></p>${s==="problem"?`<p>The old choice still works. Press Try again.</p>`:""}${undo?`<div class="row2">${undo}</div>`:""}`;
   }
   e.className="s-"+s;put(e,h);
 }
@@ -583,11 +588,16 @@ function start(){setSim("ok")}
 function setSim(v){
   S.sim=v;$("#sim").value=v;S.note=null;S.ask=null;
   if(v==="ok"){for(const s of Object.values(S.st)){s.s="done";s.pinned=0;s.rev=++S.rev}render();run();return}
-  if(!curKey()&&S.dev==="mouse"){S.sel="fwd"}
+  if(!curKey()){
+    if(S.dev==="mouse"||S.dev==="keyboard")S.sel=S.dev==="mouse"?"fwd":"k_play";
+    else S.last[S.dev]={key:`${S.dev}|all|${{headset:"msync",base:"pcvol",buds:"noise",settings:"login"}[S.dev]}`};
+  }
   const k=curKey();
   for(const s of Object.values(S.st)){s.s="done";s.pinned=0;s.rev=++S.rev}
   if(k&&!(v==="asleep"&&awake(S.dev))){S.st[k]={s:v,rev:++S.rev,pinned:1};S.last[S.dev]={...S.last[S.dev],key:k};
-    if(v==="problem"){const p=part(),x=S.last[S.dev].retry;if(p&&x?.key!==k){const next=val(p)==="nexttab"?"copy":"nexttab";S.last[S.dev].retry={key:k,what:p.name,apply:()=>S.cfg[k]=next,revert:()=>delete S.cfg[k]}}}}
+    if(v==="problem"){const p=part(),x=S.last[S.dev].retry;
+      if(x?.key===k){x.revert();S.hist=S.hist.filter(h=>h.revert!==x.revert)}
+      else if(p){const next=val(p)==="nexttab"?"copy":"nexttab";S.last[S.dev].retry={key:k,what:p.name,apply:()=>S.cfg[k]=next,revert:()=>delete S.cfg[k]}}}}
   render();
 }
 
