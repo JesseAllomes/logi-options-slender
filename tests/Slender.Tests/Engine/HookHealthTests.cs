@@ -4,7 +4,7 @@ using Slender.Engine.Native;
 
 namespace Slender.Tests.Engine;
 
-/// <summary>The once-a-minute check that puts a dropped mouse hook back. Fake install and unhook: no real hook.</summary>
+/// <summary>The twice-a-minute check that puts a dropped mouse hook back. Fake install and unhook: no real hook.</summary>
 public class HookHealthTests
 {
     private sealed class Log : ILog
@@ -52,8 +52,8 @@ public class HookHealthTests
             _live.Remove(hook);
         }
 
-        /// <summary>One minute: the cursor goes to x (or stays), the hook may be called, then the check.</summary>
-        public void Minute(int? x = null, bool called = false)
+        /// <summary>One look: the cursor goes to x (or stays), the hook may be called, then the check.</summary>
+        public void Look(int? x = null, bool called = false)
         {
             if (x is { } to) Cursor = (to, 10);
             if (called) Hook.HookProc(-1, 0, 0); // nCode below 0: only passed on
@@ -73,12 +73,12 @@ public class HookHealthTests
     public void A_moving_cursor_and_no_call_puts_the_hook_in_again()
     {
         var rig = new Rig();
-        rig.Minute(); // the first look only notes where the cursor is
-        rig.Minute(x: 20);
+        rig.Look(); // the first look only notes where the cursor is
+        rig.Look(x: 20);
         Assert.Equal(["unhook", "install"], rig.Steps);
         Assert.Equal(1, rig.Live);
 
-        rig.Minute(x: 30); // the new hook heard nothing either
+        rig.Look(x: 30); // the new hook heard nothing either
         Assert.Equal(["unhook", "install", "unhook", "install"], rig.Steps);
         Assert.Single(rig.Log.Lines); // said once per run
     }
@@ -93,8 +93,8 @@ public class HookHealthTests
         {
             Marshal.StructureToPtr(new NativeMethods.MSLLHOOKSTRUCT { MouseData = 1u << 16 }, data, false);
             Assert.Equal((nint)1, rig.Hook.HookProc(0, NativeMethods.WM_XBUTTONDOWN, data)); // swallowed
-            rig.Minute();
-            rig.Minute(x: 20);
+            rig.Look();
+            rig.Look(x: 20);
             Assert.NotEqual((nint)1, rig.Hook.HookProc(0, NativeMethods.WM_XBUTTONUP, data)); // its release passes
         }
         finally
@@ -118,9 +118,9 @@ public class HookHealthTests
         {
             Marshal.StructureToPtr(new NativeMethods.MSLLHOOKSTRUCT { MouseData = 1u << 16 }, data, false);
             Assert.Equal((nint)1, rig.Hook.HookProc(0, NativeMethods.WM_XBUTTONDOWN, data)); // swallowed
-            rig.Minute(x: 20);
+            rig.Look(x: 20);
             Assert.Equal([(HookButton.Back, true)], seen);
-            rig.Minute(x: 30);
+            rig.Look(x: 30);
             Assert.Equal([(HookButton.Back, true), (HookButton.Back, false)], seen);
             Assert.Equal(1, rig.Live);
         }
@@ -134,33 +134,45 @@ public class HookHealthTests
     public void An_idle_mouse_or_a_called_hook_is_left_alone()
     {
         var rig = new Rig();
-        rig.Minute();
-        rig.Minute();
-        rig.Minute(x: 20, called: true);
-        rig.Minute(); // the call of the minute before does not count twice, but nothing moved
-        rig.Minute(x: 30, called: true);
+        rig.Look();
+        rig.Look();
+        rig.Look(x: 20, called: true);
+        rig.Look(); // the call before the last look does not count twice, but nothing moved
+        rig.Look(x: 30, called: true);
         Assert.Empty(rig.Steps);
         Assert.Empty(rig.Log.Lines);
 
-        rig.Minute(x: 40); // earlier calls say nothing about this minute
+        rig.Look(x: 40); // earlier calls say nothing about this look
         Assert.Equal(["unhook", "install"], rig.Steps);
+    }
+
+    [Fact]
+    public void A_call_just_before_the_drop_only_costs_one_look()
+    {
+        var rig = new Rig();
+        rig.Look();
+        rig.Look(x: 20, called: true); // called, then dropped: this look cannot tell
+        Assert.Empty(rig.Steps);
+        rig.Look(x: 30);
+        Assert.Equal(["unhook", "install"], rig.Steps);
+        Assert.True(2 * LowLevelMouseHook.CheckInterval <= TimeSpan.FromMinutes(1));
     }
 
     [Fact]
     public void A_passive_hook_is_not_looked_after()
     {
         var rig = new Rig();
-        rig.Minute();
+        rig.Look();
         rig.Hook.SetPassive(true);
         rig.Hook.SyncHook();
-        rig.Minute(x: 20);
-        rig.Minute(x: 30);
+        rig.Look(x: 20);
+        rig.Look(x: 30);
         Assert.Equal(["unhook"], rig.Steps);
         Assert.Equal(0, rig.Live);
 
         rig.Hook.SetPassive(false);
         rig.Hook.SyncHook();
-        rig.Minute(x: 40); // the place from before passive is forgotten
+        rig.Look(x: 40); // the place from before passive is forgotten
         Assert.Equal(["unhook", "install"], rig.Steps);
     }
 
@@ -168,10 +180,10 @@ public class HookHealthTests
     public void An_unreadable_cursor_does_nothing()
     {
         var rig = new Rig();
-        rig.Minute();
+        rig.Look();
         rig.Cursor = null; // locked screen
-        rig.Minute();
-        rig.Minute(x: 20); // moved behind the lock: the first readable look only notes it
+        rig.Look();
+        rig.Look(x: 20); // moved behind the lock: the first readable look only notes it
         Assert.Empty(rig.Steps);
     }
 
@@ -179,23 +191,23 @@ public class HookHealthTests
     public void A_refused_install_is_tried_again_without_the_cursor_moving()
     {
         var rig = new Rig();
-        rig.Minute();
+        rig.Look();
         rig.Refuse = true;
-        rig.Minute(x: 20);
+        rig.Look(x: 20);
         Assert.Equal(["unhook", "install", "install", "install", "install", "install"], rig.Steps);
         Assert.Equal([200, 200, 200, 200], rig.Waits);
         Assert.Equal(0, rig.Live);
 
         rig.Steps.Clear();
-        rig.Minute();
+        rig.Look();
         Assert.Equal(5, rig.Steps.Count);
         Assert.DoesNotContain("unhook", rig.Steps);
         Assert.Equal(2, rig.Log.Lines.Count); // dropped, and refused: once each
 
         rig.Refuse = false;
         rig.Steps.Clear();
-        rig.Minute();
-        rig.Minute();
+        rig.Look();
+        rig.Look();
         Assert.Equal(["install"], rig.Steps);
         Assert.Equal(1, rig.Live);
     }

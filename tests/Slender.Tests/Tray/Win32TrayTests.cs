@@ -17,6 +17,13 @@ public sealed class MemoryWatchdogTests
     }
 
     [Fact]
+    public void The_memory_check_stays_at_once_a_minute_while_the_hook_is_looked_at_twice()
+    {
+        Assert.Equal([2, 4, 6, 8, 10], Enumerable.Range(1, 10).Where(TrayApplication.IsMinuteTick));
+        Assert.Equal(TimeSpan.FromMinutes(1), MemoryWatchdog.Interval);
+    }
+
+    [Fact]
     public void Below_warn_line_logs_nothing()
     {
         var (dog, log, r) = Make();

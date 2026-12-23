@@ -246,8 +246,8 @@ public sealed class TrayApplication : IDisposable
         {
             StartTimer(TimerGuard, GuardIntervalMs); // for the life of the tray: Options+ can start at any time
         }
-        // Always: the memory watchdog, the mouse hook check and the firmware page look share this one tick.
-        Win32.SetTimer(_hwnd, TimerWatchdog, (uint)MemoryWatchdog.Interval.TotalMilliseconds, 0);
+        // Always: the mouse hook check, and on every second tick the memory watchdog and the firmware page look, share this one timer.
+        Win32.SetTimer(_hwnd, TimerWatchdog, (uint)LowLevelMouseHook.CheckInterval.TotalMilliseconds, 0);
         ConfigChanged += (_, _) => _pageLook?.Tick(_lifetime.Token); // the switch takes effect at once
         _pageLook?.Tick(_lifetime.Token); // reads the record for Settings; the device list is not there yet, so nothing is asked
     }
@@ -650,6 +650,11 @@ public sealed class TrayApplication : IDisposable
         return false;
     }
 
+    private int _watchdogTicks;
+
+    /// <summary>The hook check's timer runs faster than <see cref="MemoryWatchdog.Interval"/>: whether that has passed at this tick (1, 2, ...).</summary>
+    internal static bool IsMinuteTick(int tick) => tick % (int)(MemoryWatchdog.Interval / LowLevelMouseHook.CheckInterval) == 0;
+
     private void OnTimer(nuint id)
     {
         switch (id)
@@ -682,6 +687,11 @@ public sealed class TrayApplication : IDisposable
                 break;
             case TimerWatchdog:
                 CheckHook?.Invoke();
+                if (!IsMinuteTick(++_watchdogTicks))
+                {
+                    break;
+                }
+
                 if (_watchdog?.Check() == WatchdogVerdict.Restart)
                 {
                     RestartRequested = true;
