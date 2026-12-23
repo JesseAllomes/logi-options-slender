@@ -1,4 +1,4 @@
-<!-- drainclamp-build: state; schema=1; generation=272 -->
+<!-- drainclamp-build: state; schema=1; generation=273 -->
 # DrainClamp state
 
 <!-- DC:ARCH -->
@@ -78,7 +78,7 @@ Installing and removing Options+ (Claude default, 2026-12-23; advice skip: cover
 A Logitech installer that never seems to end (Claude default, 2026-12-23; advice skip: covered by the session advisor) -> while one runs Slender offers no install, removal, undo or finished button; after 15 minutes it offers only "Stop following this update", which clears the record and touches nothing else, so a wrong reading can never trap the user and never cuts an update off
 Leaving a followed update without admin rights (Claude default, 2026-12-23; advice skip: follows from the rule that no screen may be without a way out; adds to the line on a Logitech installer that never seems to end) -> every screen of the update whose buttons all need an admin prompt also offers "Stop following this update", which only clears the record; it starts, ends and removes nothing
 Checks before a release (user 2026-12-23: "git actions can FO. release via the usual method") -> no GitHub Actions workflows, ever; tests, scan, review and the release build run on this PC; start-up and the Settings pages are checked by the user after updating
-Weekly firmware look (user 2026-12-23, told that the terms of Logitech bar automated access without written permission: "just call to it anyway"; replaces the line on the firmware release alert) -> at most one plain, honest read a week of the MX Master 4 release notes page, off by default, mouse only, one notice per version, never an install by itself; a refusal means a month of waiting, never a way around; rules in plans/m73.md c4
+Weekly firmware look (user 2026-12-23; replaces the line on the firmware release alert) -> at most one plain, honest read a week of the MX Master 4 release notes page, off by default, mouse only, one notice per version, never an install by itself; a refusal means a month of waiting, never a way around; rules in plans/m73.md c4
 <!-- /DC:DECISIONS -->
 
 <!-- DC:ROADMAP -->

@@ -1642,12 +1642,12 @@
     }
   },
   "presence": {
-    "heartbeat": "2026-12-23T04:42:58+00:00",
+    "heartbeat": "2026-12-23T04:45:33+00:00",
     "host": "claude",
     "session": "Slender lead",
     "since": "2026-12-23T04:27:22+00:00"
   },
-  "rev": 884,
+  "rev": 886,
   "review": {
     "advice": [],
     "config": {
@@ -45309,6 +45309,14 @@
       "id": "t11",
       "milestone": "",
       "text": "KnownDeviceStore and BatteryHistory drop a save when the file is briefly held (as e16 did): use RetryingFile"
+    },
+    {
+      "at": "2026-12-23T04:45:33+00:00",
+      "done": false,
+      "done_at": null,
+      "id": "t12",
+      "milestone": "m73",
+      "text": "Tray notice for a firmware undo while Options+ runs without its uninstall entry"
     }
   ],
   "tokens": null
