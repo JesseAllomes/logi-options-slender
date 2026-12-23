@@ -120,7 +120,7 @@ internal sealed class FakeDevice
 
 internal static class Wait
 {
-    public static async Task UntilAsync(Func<bool> condition, int timeoutMs = 3000)
+    public static async Task UntilAsync(Func<bool> condition, int timeoutMs = 30_000)
     {
         var sw = System.Diagnostics.Stopwatch.StartNew();
         while (!condition())

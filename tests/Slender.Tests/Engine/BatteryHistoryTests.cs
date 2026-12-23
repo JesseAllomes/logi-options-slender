@@ -139,21 +139,42 @@ public sealed class BatteryHistoryTests : IDisposable
     [Fact]
     public void A_held_file_is_never_waited_for()
     {
-        var h = Create();
+        int moves = 0, reads = 0; // tries are counted, not timed: a busy PC is slow without retrying
+        var h = new BatteryHistory(Path_, () => _now) { Move = (from, to) => { moves++; File.Move(from, to, overwrite: true); } };
         h.Record("mouse", 80, false);
-        var unread = Create();
+        var unread = new BatteryHistory(Path_, () => _now) { Read = path => { reads++; return File.ReadAllText(path); } };
         using (Hold())
         {
-            var time = System.Diagnostics.Stopwatch.StartNew();
-            for (int i = 0; i < 20; i++)
+            moves = 0;
+            for (int i = 1; i <= 20; i++)
             {
                 _now = _now.AddMinutes(2);
-                h.Record("mouse", 79 - i, false); // read already: the save is refused
-                unread.Record("mouse", 79 - i, false); // the read is refused
+                h.Record("mouse", 80 - i, false); // read already: the save is refused
+                unread.Record("mouse", 80 - i, false); // the read is refused
+                Assert.Equal((i, i), (moves, reads));
             }
-
-            Assert.True(time.Elapsed < TimeSpan.FromSeconds(2.5), $"took {time.Elapsed}"); // retrying would take 6 s or more
         }
+    }
+
+    [Fact]
+    public void A_refusal_after_a_good_read_is_logged_again()
+    {
+        Create().Record("mouse", 80, false);
+        var log = new ListLog();
+        var h = new BatteryHistory(Path_, () => _now, log);
+        using (Hold()) h.Samples("mouse"); // the read is refused
+        Assert.Single(h.Samples("mouse")); // and now it works, without a save
+
+        using (Hold())
+        {
+            for (int percent = 79; percent > 76; percent--)
+            {
+                _now = _now.AddMinutes(10);
+                h.Record("mouse", percent, false); // the save is refused, three times
+            }
+        }
+
+        Assert.Equal(["battery history not readable now", "battery history not saved"], log.Errors);
     }
 
     [Fact]

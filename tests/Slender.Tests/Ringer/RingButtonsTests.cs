@@ -7,6 +7,11 @@ namespace Slender.Tests.Ringer;
 
 public class RingButtonsTests
 {
+    private const int AnswerMs = 30_000; // for a poll that expects an answer: it returns as soon as it connects
+
+    /// <summary>A server whose grace and press life never run out, however slow the PC.</summary>
+    private static RingCommandServer PatientServer(string name) => new(name, graceMs: 600_000, clock: () => 0);
+
     private sealed class FakeChannel : IRingCommandChannel
     {
         public int Arms, Disarms;
@@ -162,14 +167,14 @@ public class RingButtonsTests
     public void The_command_pipe_exists_only_while_armed_and_hands_over_one_command()
     {
         string name = "Slender.Test." + Guid.NewGuid().ToString("N");
-        using var server = new RingCommandServer(name);
+        using var server = PatientServer(name);
         Assert.Equal(RingCommandPipe.Off, RingCommandPipe.Poll(name, 50)); // nothing armed, no pipe
 
         server.Arm();
-        Assert.Equal(RingCommandPipe.None, RingCommandPipe.Poll(name, 2000));
+        Assert.Equal(RingCommandPipe.None, RingCommandPipe.Poll(name, AnswerMs));
         server.Offer(RingCommand.Reject);
-        Assert.Equal(RingCommandPipe.Reject, RingCommandPipe.Poll(name, 2000));
-        Assert.True(SpinWait.SpinUntil(() => !server.IsArmed, 2000));
+        Assert.Equal(RingCommandPipe.Reject, RingCommandPipe.Poll(name, AnswerMs));
+        Assert.True(SpinWait.SpinUntil(() => !server.IsArmed, AnswerMs));
         Assert.Equal(RingCommandPipe.Off, RingCommandPipe.Poll(name, 200)); // delivered: gone
     }
 
@@ -177,9 +182,9 @@ public class RingButtonsTests
     public void A_stop_closes_the_pipe_unless_a_command_is_waiting()
     {
         string name = "Slender.Test." + Guid.NewGuid().ToString("N");
-        using var server = new RingCommandServer(name);
+        using var server = PatientServer(name);
         server.Arm();
-        Assert.Equal(RingCommandPipe.None, RingCommandPipe.Poll(name, 2000));
+        Assert.Equal(RingCommandPipe.None, RingCommandPipe.Poll(name, AnswerMs));
         server.Disarm();
         Assert.False(server.IsArmed);
         Assert.Equal(RingCommandPipe.Off, RingCommandPipe.Poll(name, 100));
@@ -188,6 +193,6 @@ public class RingButtonsTests
         server.Offer(RingCommand.Answer);
         server.Disarm(); // the call stopped but the command was not fetched yet
         Assert.True(server.IsArmed);
-        Assert.Equal(RingCommandPipe.Answer, RingCommandPipe.Poll(name, 2000));
+        Assert.Equal(RingCommandPipe.Answer, RingCommandPipe.Poll(name, AnswerMs));
     }
 }

@@ -224,7 +224,7 @@ public sealed class SyncManifestTests : IDisposable
     }
 
     [Fact]
-    public async Task Manifest_save_retries_while_the_file_is_briefly_locked()
+    public void Manifest_save_retries_while_the_file_is_briefly_locked()
     {
         string dir = Path.Combine(Path.GetTempPath(), "slender-sync-test-" + Guid.NewGuid().ToString("N"));
         try
@@ -233,15 +233,12 @@ public sealed class SyncManifestTests : IDisposable
             new SyncManifest { RemoteETag = "old" }.Save(path);
 
             var held = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
-            var release = Task.Run(async () =>
-            {
-                await Task.Delay(40);
-                held.Dispose();
-            });
+            int waits = 0;
 
-            new SyncManifest { RemoteETag = "new" }.Save(path);
-            await release;
+            // Let go inside the wait step, so no clock decides whether the lock outlives the tries.
+            new SyncManifest { RemoteETag = "new" }.Save(path, _ => { waits++; held.Dispose(); });
 
+            Assert.True(waits >= 1, "the first try was refused");
             Assert.Equal("new", SyncManifest.Load(path).RemoteETag);
         }
         finally
