@@ -17,6 +17,8 @@ public sealed class KnownDeviceStore(string stateDirectory, ILog? log = null)
     private readonly Dictionary<string, (DateTimeOffset First, DateTimeOffset Last)> _map = [];
     private readonly HashSet<string> _removed = []; // forgotten while the file was unread: the merge must not bring them back
     private bool _merged; // the file's devices are in _map, so _map may be written over it
+    private bool _owed; // the start read failed: the caller has not had the file's devices yet
+    private Dictionary<string, (DateTimeOffset First, DateTimeOffset Last)>? _late; // those devices, once a read succeeded
     private readonly object _gate = new();
 
     public string Path => System.IO.Path.Combine(stateDirectory, FileName);
@@ -31,12 +33,14 @@ public sealed class KnownDeviceStore(string stateDirectory, ILog? log = null)
         ReadOrNull(stateDirectory, null) ?? [];
 
     /// <summary>Null when the file is there but cannot be read.</summary>
-    private static Dictionary<string, (DateTimeOffset First, DateTimeOffset Last)>? ReadOrNull(string stateDirectory, Action<int>? wait)
+    private static Dictionary<string, (DateTimeOffset First, DateTimeOffset Last)>? ReadOrNull(string stateDirectory, Action<int>? wait,
+        bool retry = true)
     {
         var result = new Dictionary<string, (DateTimeOffset First, DateTimeOffset Last)>();
         try
         {
-            foreach (string line in RetryingFile.Run(() => File.ReadAllLines(System.IO.Path.Combine(stateDirectory, FileName)), wait))
+            string path = System.IO.Path.Combine(stateDirectory, FileName);
+            foreach (string line in retry ? RetryingFile.Run(() => File.ReadAllLines(path), wait) : File.ReadAllLines(path))
             {
                 var f = line.Split('\t');
                 if (f.Length != 3 || !IsValidId(f[0]) || result.ContainsKey(f[0])) continue;
@@ -64,15 +68,45 @@ public sealed class KnownDeviceStore(string stateDirectory, ILog? log = null)
         lock (_gate)
         {
             _merged = false;
+            _owed = false;
+            _late = null;
             if (ReadOrNull(stateDirectory, Wait) is { } read)
             {
                 _map.Clear();
                 _removed.Clear();
                 Merge(read);
             }
-            else log?.Error("known devices not readable now");
+            else
+            {
+                _owed = true;
+                log?.Error("known devices not readable now");
+            }
 
             return new Dictionary<string, (DateTimeOffset First, DateTimeOffset Last)>(_map);
+        }
+    }
+
+    /// <summary>
+    /// The file's devices, once, after a <see cref="Load"/> that could not read it; otherwise null. Tries the file once and does
+    /// not wait for it: the caller holds its own lock, and asks again at the next device change.
+    /// </summary>
+    public IReadOnlyDictionary<string, (DateTimeOffset First, DateTimeOffset Last)>? TakeLate()
+    {
+        lock (_gate)
+        {
+            if (!_owed) return null;
+            if (!_merged && ReadOrNull(stateDirectory, null, retry: false) is { } read)
+            {
+                bool unsaved = _map.Count > 0 || _removed.Count > 0; // changes made while the file was held
+                Merge(read);
+                if (unsaved) Save();
+            }
+
+            var late = _late;
+            if (late is null) return null;
+            _late = null;
+            _owed = false;
+            return late;
         }
     }
 
@@ -96,6 +130,7 @@ public sealed class KnownDeviceStore(string stateDirectory, ILog? log = null)
         {
             bool merged = TryMerge();
             bool had = _map.Remove(id);
+            _late?.Remove(id);
             if (!merged) _removed.Add(id);
             else if (had) Save();
             return had;
@@ -112,9 +147,11 @@ public sealed class KnownDeviceStore(string stateDirectory, ILog? log = null)
 
     private void Merge(Dictionary<string, (DateTimeOffset First, DateTimeOffset Last)> read)
     {
+        if (_owed) _late = [];
         foreach (var (id, file) in read)
         {
             if (_removed.Contains(id)) continue;
+            _late?.Add(id, file);
             _map[id] = _map.TryGetValue(id, out var mine) ? (file.First, mine.Last > file.Last ? mine.Last : file.Last) : file;
         }
 

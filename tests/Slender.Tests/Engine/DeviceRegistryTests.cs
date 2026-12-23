@@ -387,6 +387,85 @@ public sealed class DeviceRegistryTests : IDisposable
         Assert.Equal(1, _usbMod.Stops);
     }
 
+    /// <summary>Both devices in the file, then a start at which it is held.</summary>
+    private (DeviceRegistry Registry, FileStream Held, DateTimeOffset Then) StartWithHeldFile()
+    {
+        var then = _time.GetUtcNow();
+        var seed = new KnownDeviceStore(_dir);
+        seed.Upsert("usb", then, then);
+        seed.Upsert("ble", then, then);
+        _time.Advance(TimeSpan.FromHours(12));
+        var held = new FileStream(Path.Combine(_dir, KnownDeviceStore.FileName), FileMode.Open, FileAccess.Read, FileShare.None);
+        var r = new DeviceRegistry([Usb, Ble], _presence, new KnownDeviceStore(_dir) { Wait = _ => { } }, _log, _time);
+        _made.Add(r);
+        r.Start();
+        return (r, held, then);
+    }
+
+    private DateTimeOffset? Seen(DeviceRegistry r, string id) => r.Devices.Single(d => d.Id == id).LastSeen;
+
+    [Fact]
+    public void KnownDevicesReturnAtTheFirstChangeAfterAHeldFileLetsGo()
+    {
+        var (r, held, then) = StartWithHeldFile();
+        using (held)
+        {
+            _presence.Set(); // still held
+            Assert.Equal(DevicePresence.Hidden, P(r, "usb"));
+        }
+
+        int raised = 0;
+        r.Changed += (_, _) => raised++;
+        _presence.Set();
+        Assert.Equal(DevicePresence.Disconnected, P(r, "usb"));
+        Assert.Equal(DevicePresence.Disconnected, P(r, "ble"));
+        Assert.Equal(then, Seen(r, "usb"));
+        Assert.Equal(1, raised);
+    }
+
+    [Fact]
+    public void ADevicePresentNowKeepsWhatThisRunSawOfIt()
+    {
+        var (r, held, _) = StartWithHeldFile();
+        var seen = _time.GetUtcNow();
+        using (held) _presence.Set(UsbKey);
+        _time.Advance(TimeSpan.FromMinutes(1));
+        _presence.Set(UsbKey);
+        Assert.Equal(DevicePresence.Active, P(r, "usb"));
+        Assert.Equal(seen, Seen(r, "usb"));
+        Assert.Equal(DevicePresence.Disconnected, P(r, "ble"));
+    }
+
+    [Fact]
+    public void ADeviceListedAsTheFileReturnsIsNotShownByItsOldEntry()
+    {
+        var (r, held, _) = StartWithHeldFile();
+        held.Dispose();
+        _presence.Set(UsbKey, BleKey); // ble is listed, its link not up yet
+        Assert.Equal(DevicePresence.Active, P(r, "usb"));
+        Assert.Equal(DevicePresence.Sleeping, P(r, "ble"));
+        Assert.Equal(_time.GetUtcNow(), Seen(r, "usb"));
+        Assert.Equal(_time.GetUtcNow(), Seen(r, "ble"));
+    }
+
+    [Fact]
+    public void ADeviceForgottenBeforeTheFileReturnsStaysForgotten()
+    {
+        var (r, held, _) = StartWithHeldFile();
+        using (held)
+        {
+            _presence.Set(UsbKey);
+            _presence.Set();
+            _time.Advance(Grace);
+            Assert.True(r.Forget("usb"));
+        }
+
+        _presence.Set();
+        Assert.Equal(DevicePresence.Hidden, P(r, "usb"));
+        Assert.Equal(DevicePresence.Disconnected, P(r, "ble"));
+        Assert.Equal(["ble"], KnownDeviceStore.Read(_dir).Keys); // written now, or the next start brings it back
+    }
+
     [Fact]
     public void CatalogHasBothDevices()
     {
