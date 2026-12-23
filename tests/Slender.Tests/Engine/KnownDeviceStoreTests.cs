@@ -145,6 +145,35 @@ public sealed class KnownDeviceStoreTests : IDisposable
     }
 
     [Fact]
+    public void The_late_devices_are_handed_out_once_and_without_one_forgotten_since()
+    {
+        var t = new DateTimeOffset(2026, 10, 1, 8, 0, 0, TimeSpan.Zero);
+        var first = new KnownDeviceStore(_dir);
+        first.Upsert("gone", t, t);
+        first.Upsert("kept", t, t);
+        var store = new KnownDeviceStore(_dir) { Wait = _ => { } };
+        using (Hold())
+        {
+            store.Load();
+            Assert.Null(store.TakeLate());
+        }
+
+        store.Upsert("new", t, t); // reads the file before anyone asked for the late devices
+        store.Remove("gone");
+        Assert.Equal(["kept"], store.TakeLate()!.Keys);
+        Assert.Null(store.TakeLate());
+    }
+
+    [Fact]
+    public void A_start_that_read_the_file_owes_no_late_devices()
+    {
+        new KnownDeviceStore(_dir).Upsert("a", DateTimeOffset.UtcNow, DateTimeOffset.UtcNow);
+        var store = new KnownDeviceStore(_dir);
+        store.Load();
+        Assert.Null(store.TakeLate());
+    }
+
+    [Fact]
     public void A_save_refused_by_a_held_file_is_made_good_by_the_next()
     {
         var t = DateTimeOffset.UtcNow;

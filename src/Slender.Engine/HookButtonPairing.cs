@@ -27,6 +27,14 @@ internal sealed class HookButtonPairing
         return swallow;
     }
 
+    /// <summary>Releases were missed: reports one for every press that was swallowed, so nothing stays held.</summary>
+    public void LetGo(EventHandler<HookButtonEventArgs>? handlers, object sender)
+    {
+        if (Get(HookButton.Middle)) Process(HookButton.Middle, pressed: false, handlers, sender);
+        if (Get(HookButton.Back)) Process(HookButton.Back, pressed: false, handlers, sender);
+        if (Get(HookButton.Forward)) Process(HookButton.Forward, pressed: false, handlers, sender);
+    }
+
     /// <summary>The hook was taken out: releases may be missed from here, so no press before it may swallow a later release.</summary>
     public void Reset() => _middle = _back = _forward = false;
 

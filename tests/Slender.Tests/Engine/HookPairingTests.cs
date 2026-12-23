@@ -71,6 +71,26 @@ public class HookPairingTests
     }
 
     [Fact]
+    public void LetGo_reports_a_release_for_swallowed_presses_only()
+    {
+        var p = new HookButtonPairing();
+        Assert.True(Run(p, HookButton.Back, true, e => e.Handled = true));
+        Assert.False(Run(p, HookButton.Middle, true, _ => { }));
+
+        var seen = new List<HookButtonEventArgs>();
+        EventHandler<HookButtonEventArgs> handler = (_, e) => seen.Add(e);
+        p.LetGo(handler, new object());
+        var release = Assert.Single(seen);
+        Assert.Equal(HookButton.Back, release.Button);
+        Assert.False(release.Pressed);
+
+        seen.Clear();
+        p.LetGo(handler, new object());
+        Assert.Empty(seen);
+        Assert.False(Run(p, HookButton.Back, false, null));
+    }
+
+    [Fact]
     public void NoHandlersPassesThrough()
     {
         var p = new HookButtonPairing();

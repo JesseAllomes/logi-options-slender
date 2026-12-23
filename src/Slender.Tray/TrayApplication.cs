@@ -246,7 +246,7 @@ public sealed class TrayApplication : IDisposable
         {
             StartTimer(TimerGuard, GuardIntervalMs); // for the life of the tray: Options+ can start at any time
         }
-        // Always: the memory watchdog and the firmware page look share this one tick.
+        // Always: the memory watchdog, the mouse hook check and the firmware page look share this one tick.
         Win32.SetTimer(_hwnd, TimerWatchdog, (uint)MemoryWatchdog.Interval.TotalMilliseconds, 0);
         ConfigChanged += (_, _) => _pageLook?.Tick(_lifetime.Token); // the switch takes effect at once
         _pageLook?.Tick(_lifetime.Token); // reads the record for Settings; the device list is not there yet, so nothing is asked
@@ -344,6 +344,9 @@ public sealed class TrayApplication : IDisposable
 
     /// <summary>Forgets a device in the registry (set from Program); true when it was removed. Null without a registry.</summary>
     public Func<string, bool>? ForgetDevice { get; set; }
+
+    /// <summary>Asks the mouse hook whether Windows dropped it. Returns at once; the hook thread does the work.</summary>
+    public Action? CheckHook { get; set; }
 
     private void OnForgetDevice(nint index)
     {
@@ -678,6 +681,7 @@ public sealed class TrayApplication : IDisposable
 
                 break;
             case TimerWatchdog:
+                CheckHook?.Invoke();
                 if (_watchdog?.Check() == WatchdogVerdict.Restart)
                 {
                     RestartRequested = true;

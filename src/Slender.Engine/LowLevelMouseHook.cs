@@ -24,10 +24,29 @@ public sealed class LowLevelMouseHook : IInputHook
     private int _anchorX, _anchorY;
     private bool _disposed;
 
+    // Kept in fields: the tests fake them, and the once-a-minute check allocates nothing.
+    private readonly Func<nint> _install;
+    private readonly Action<nint> _unhook;
+    private readonly Func<(int X, int Y)?> _cursor;
+    private readonly Action<int> _wait;
+
     public LowLevelMouseHook(ILog? log = null)
     {
         _log = log ?? NullLog.Instance;
         _proc = HookProc;
+        _install = () => NativeMethods.SetWindowsHookEx(NativeMethods.WH_MOUSE_LL, _proc, NativeMethods.GetModuleHandle(null), 0);
+        _unhook = hook => NativeMethods.UnhookWindowsHookEx(hook);
+        _cursor = () => NativeMethods.GetCursorPos(out var pt) ? (pt.X, pt.Y) : null;
+        _wait = Thread.Sleep;
+    }
+
+    /// <summary>For tests: no real hook is installed or removed.</summary>
+    internal LowLevelMouseHook(ILog log, Func<nint> install, Action<nint> unhook, Func<(int X, int Y)?> cursor, Action<int> wait) : this(log)
+    {
+        _install = install;
+        _unhook = unhook;
+        _cursor = cursor;
+        _wait = wait;
     }
 
     public event EventHandler<HookWheelEventArgs>? HorizontalWheel;
@@ -66,20 +85,76 @@ public sealed class LowLevelMouseHook : IInputHook
     }
 
     /// <summary>Hook thread only: installs or removes the hook to match <see cref="HookWanted"/>.</summary>
-    private void SyncHook()
+    internal void SyncHook()
     {
         bool wanted = HookWanted(_passive, _clickWatch);
         if (wanted == (_hook != 0)) return;
-        if (!wanted)
+        if (wanted) Install();
+        else TakeOut();
+    }
+
+    private bool _refused;
+
+    private void Install()
+    {
+        _hook = PutBack(_install, _wait);
+        if (_hook == 0 && !_refused) _log.Error("the mouse hook could not be put back"); // once, not at every retry
+        _refused = _hook == 0;
+    }
+
+    private void TakeOut()
+    {
+        _unhook(_hook);
+        _hook = 0;
+        _lastLook = null;
+        _pairing.Reset();
+        _ringPairing.Reset();
+    }
+
+    private int _calls;                  // hook thread only, like the two below
+    private (int X, int Y)? _lastLook;   // where the cursor was at the last check
+    private bool _droppedLogged;
+
+    /// <summary>Once a minute, from any thread: the check itself runs on the hook thread.</summary>
+    public void CheckAlive()
+    {
+        uint id = _threadId;
+        if (id != 0) NativeMethods.PostThreadMessage(id, NativeMethods.WM_HOOKSYNC, CheckRequest, 0);
+    }
+
+    private const nint CheckRequest = 1; // wParam of WM_HOOKSYNC: 0 syncs, 1 checks
+
+    /// <summary>Whether the hook has to be installed again: it is missing, or the cursor moved and it heard nothing.</summary>
+    internal static bool LooksDropped(bool installed, bool cursorMoved, int hookCalls) =>
+        !installed || (cursorMoved && hookCalls == 0);
+
+    /// <summary>
+    /// Hook thread only. Windows may remove a slow low-level hook without telling us, so the handle proves nothing.
+    /// An unreadable cursor (locked screen) says nothing either way.
+    /// A window that runs as administrator looks the same as a drop; putting a healthy hook in again does no harm.
+    /// </summary>
+    internal void CheckHook()
+    {
+        if (!HookWanted(_passive, _clickWatch) || _cursor() is not { } at)
         {
-            NativeMethods.UnhookWindowsHookEx(_hook);
-            _hook = 0;
-            _pairing.Reset();
-            _ringPairing.Reset();
+            _lastLook = null;
             return;
         }
-        _hook = PutBack(() => NativeMethods.SetWindowsHookEx(NativeMethods.WH_MOUSE_LL, _proc, NativeMethods.GetModuleHandle(null), 0), Thread.Sleep);
-        if (_hook == 0) _log.Error("the mouse hook could not be put back");
+        bool moved = _lastLook is { } last && last != at;
+        if (LooksDropped(_hook != 0, moved, _calls))
+        {
+            if (_hook != 0) // out first, so there are never two
+            {
+                _pairing.LetGo(ButtonChanged, this); // what a dropped hook left held is let go
+                TakeOut();
+                // Logged while no hook is in: a slow disk then holds up no mouse event.
+                if (!_droppedLogged) _log.Error("the mouse hook heard nothing while the cursor moved (Windows dropped it, or a window that runs as administrator was in use): installing it again");
+                _droppedLogged = true;
+            }
+            Install();
+        }
+        _lastLook = at;
+        _calls = 0;
     }
 
     /// <summary>Up to 5 tries, 200 ms apart: 0 when Windows refused them all.</summary>
@@ -127,8 +202,7 @@ public sealed class LowLevelMouseHook : IInputHook
                 try
                 {
                     _threadId = NativeMethods.GetCurrentThreadId();
-                    _hook = NativeMethods.SetWindowsHookEx(NativeMethods.WH_MOUSE_LL, _proc,
-                        NativeMethods.GetModuleHandle(null), 0);
+                    _hook = _install();
                     if (_hook == 0) failure = new Win32Exception(Marshal.GetLastWin32Error());
                 }
                 catch (Exception ex) { failure = ex; }
@@ -138,14 +212,19 @@ public sealed class LowLevelMouseHook : IInputHook
                 {
                     while (NativeMethods.GetMessage(out var msg, 0, 0, 0) > 0)
                     {
-                        if (msg.Hwnd == 0 && msg.Message == NativeMethods.WM_HOOKSYNC) { SyncHook(); continue; }
+                        if (msg.Hwnd == 0 && msg.Message == NativeMethods.WM_HOOKSYNC)
+                        {
+                            if (msg.WParam == CheckRequest) CheckHook();
+                            else SyncHook();
+                            continue;
+                        }
                         NativeMethods.TranslateMessage(ref msg);
                         NativeMethods.DispatchMessage(ref msg);
                     }
                 }
                 finally
                 {
-                    if (_hook != 0) NativeMethods.UnhookWindowsHookEx(_hook);
+                    if (_hook != 0) _unhook(_hook);
                     _hook = 0;
                 }
             }) { IsBackground = true, Name = "Slender.MouseHook" };
@@ -201,8 +280,9 @@ public sealed class LowLevelMouseHook : IInputHook
     internal const long SlowHookMs = 100;
     private int _slowReported;
 
-    private nint HookProc(int nCode, nint wParam, nint lParam)
+    internal nint HookProc(int nCode, nint wParam, nint lParam)
     {
+        _calls++; // proof for CheckHook that Windows still calls us
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
         try
         {

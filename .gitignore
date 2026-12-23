@@ -487,3 +487,6 @@ $RECYCLE.BIN/
 
 # Release notices: the Azure subscription stays out of this public repo (scripts\ReleaseNotice.ps1)
 scripts/ReleaseNotice.local.json
+
+# DrainClamp record: this repo is public, and the record can hold local paths
+.agent/drainclamp-project.json

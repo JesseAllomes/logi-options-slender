@@ -146,6 +146,7 @@ static class Program
         var previous = StatusJson.TryRead(Path.Combine(SyncPaths.StateDirectory, "status.json"));
         using var app = new TrayApplication(store, mouse, startup, foreground: foreground, log: log, keyboard: keyboard, guard: guard,
             watchdog: watchdog, statusPath: Path.Combine(SyncPaths.StateDirectory, "status.json"), config: config);
+        if (hook is LowLevelMouseHook mouseHook) app.CheckHook = mouseHook.CheckAlive;
         mouse.OtherProgramSeen += (_, _) => app.CheckOptionsPlusNow();
         keyboard.OtherProgramSeen += (_, _) => app.CheckOptionsPlusNow();
         // Device registry (m52): Windows pushes HID arrival/removal, each device module runs only while its device is around, and

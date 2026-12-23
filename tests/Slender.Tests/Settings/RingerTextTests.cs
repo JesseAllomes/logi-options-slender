@@ -55,6 +55,7 @@ public class RingerTextTests
     }
 
     private const string Reload = "Reload it in Edge: edge://extensions, Reload, then reload the 3CX tab.";
+    private const string NotInPlace = "The new extension files are not in place yet. Press Set up.";
     private const string NoHeadset = "Edge hasn't given the 3CX page a headset that can ring, so from that page only notifications can start the buzz.";
 
     [Fact]
@@ -64,11 +65,48 @@ public class RingerTextTests
         string seen = $"Edge extension: last seen {at.ToLocalTime().ToString("d MMM, h:mm tt", CultureInfo.InvariantCulture)} (version 1.2.0)";
 
         Assert.Equal("Edge extension: not seen yet. Reload the 3CX tab; if this stays, reload the extension in edge://extensions first.",
-            RingerText.Extension(null, null, null, "1.2.0"));
-        Assert.Equal(seen, RingerText.Extension(at, "1.2.0", true, "1.2.0"));
-        Assert.Equal(seen, RingerText.Extension(at, "1.2.0", null, null));
-        Assert.Equal(seen + "\n" + Reload, RingerText.Extension(at, "1.2.0", true, "1.3.0"));
-        Assert.Equal(seen + "\n" + NoHeadset, RingerText.Extension(at, "1.2.0", false, "1.2.0"));
-        Assert.Equal(seen + "\n" + Reload + "\n" + NoHeadset, RingerText.Extension(at, "1.2.0", false, "1.3.0"));
+            RingerText.Extension(null, null, null, "1.2.0", "1.2.0"));
+        Assert.Equal(seen, RingerText.Extension(at, "1.2.0", true, "1.2.0", "1.2.0"));
+        Assert.Equal(seen, RingerText.Extension(at, "1.2.0", null, "1.2.0", "1.2.0"));
+        Assert.Equal(seen + "\n" + NotInPlace + "\n" + NoHeadset, RingerText.Extension(at, "1.2.0", false, "1.3.0", "1.2.0"));
+        Assert.Equal(seen + "\n" + NoHeadset, RingerText.Extension(at, "1.2.0", false, "1.2.0", "1.2.0"));
+        Assert.Equal(seen + "\n" + Reload + "\n" + NoHeadset, RingerText.Extension(at, "1.2.0", false, "1.3.0", "1.3.0"));
+    }
+
+    [Theory]
+    [InlineData("1.3.0", "1.2.0", "1.2.0", NotInPlace)] // installed files older than the shipped ones: reloading cannot help yet
+    [InlineData("1.3.0", "1.2.0", "1.1.0", NotInPlace)]
+    [InlineData("1.3.0", "1.2.0", "junk", NotInPlace)] // needs no word from Edge
+    [InlineData("1.3.0", "1.3.0", "1.2.0", Reload)] // files current, Edge still on an older one
+    [InlineData("1.3.0", "1.3.0", "1.3.0", null)]
+    [InlineData("1.3.0", "1.3.0", "1.4.0", null)] // Edge newer: reloading would not help
+    [InlineData("1.3.0", "1.4.0", "1.4.0", null)]
+    [InlineData("1.10.0", "1.9.0", "1.9.0", NotInPlace)] // as versions, not as text
+    [InlineData("1.10.0", "1.10.0", "1.9.0", Reload)]
+    [InlineData("1.9.0", "1.10.0", "1.10.0", null)]
+    [InlineData("1.2.0", "1.2", "1.2", null)] // a missing part is zero
+    [InlineData("2", "2.0.0", "1", Reload)]
+    [InlineData(null, "1.2.0", "1.1.0", null)] // a version that can't be read says nothing
+    [InlineData("1.3.0", null, "1.1.0", null)]
+    [InlineData("1.3.0", "junk", "1.1.0", null)]
+    [InlineData("junk", "1.2.0", "1.1.0", null)]
+    [InlineData("1.3.0", "1.3.0", null, null)]
+    [InlineData("1.3.0", "1.3.0", "1..2", null)]
+    [InlineData("1.3.0", "1.3.0", "1.", null)]
+    [InlineData("1.3.0", "1.3.0", ".", null)]
+    [InlineData("1.3.0", "1.3.0", "999999999999999", null)]
+    [InlineData("1.3.0", "1.3.0", "1.2.3.4.5", null)]
+    public void The_extension_line_advises_only_what_would_help(string? shipped, string? installed, string? edge, string? advice)
+    {
+        var at = new DateTimeOffset(2026, 12, 23, 3, 5, 0, TimeSpan.Zero);
+        string seen = $"Edge extension: last seen {at.ToLocalTime().ToString("d MMM, h:mm tt", CultureInfo.InvariantCulture)} (version {edge})";
+
+        Assert.Equal(advice is null ? seen : seen + "\n" + advice, RingerText.Extension(at, edge, true, shipped, installed));
+    }
+
+    [Fact]
+    public void Old_installed_files_are_named_even_before_Edge_is_seen()
+    {
+        Assert.EndsWith("\n" + NotInPlace, RingerText.Extension(null, null, null, "1.3.0", "1.2.0"));
     }
 }

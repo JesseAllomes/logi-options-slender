@@ -26,10 +26,11 @@ public class RingerInstallerTests
         public Dictionary<string, string> Texts { get; } = [];
         public Dictionary<string, AddinFileStamp> Stamps { get; } = [];
         public HashSet<string> Locked { get; } = [];
+        public HashSet<string> Unreadable { get; } = [];
         public List<string> Replaced { get; } = [];
 
         public bool Exists(string path) => Texts.ContainsKey(path) || Stamps.ContainsKey(path);
-        public string? ReadAllText(string path) => Texts.GetValueOrDefault(path);
+        public string? ReadAllText(string path) => Unreadable.Contains(path) ? throw new IOException("in use") : Texts.GetValueOrDefault(path);
         public void WriteAllText(string path, string text) { Texts[path] = text; Stamps[path] = new(text.Length, 1); }
 
         public void Copy(string source, string destination)
@@ -331,6 +332,37 @@ public class RingerInstallerTests
         var before = Copy(r);
         Assert.Equal(RingerRefreshStatus.SourceMissing, r.Installer.RefreshExtension());
         Assert.Equal(before, Copy(r)); // an empty source never empties the copy
+    }
+
+    [Fact]
+    public void The_installed_version_comes_from_the_manifest_Edge_loads()
+    {
+        var r = new Rig();
+        r.Files.Texts[Installed + @"\manifest.json"] = """{"version":"1.1.0"}""";
+        r.Files.Texts[SourceExt + @"\manifest.json"] = """{"version":"1.2.0"}""";
+        Assert.Equal("1.1.0", r.Installer.InstalledExtensionVersion());
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("not json")]
+    [InlineData("[]")]
+    [InlineData("{}")]
+    [InlineData("""{"version":2}""")]
+    [InlineData("""{"version":"\ud800"}""")]
+    public void A_missing_or_damaged_installed_manifest_has_no_version(string? manifest)
+    {
+        var r = new Rig();
+        if (manifest is not null) r.Files.Texts[Installed + @"\manifest.json"] = manifest;
+        Assert.Null(r.Installer.InstalledExtensionVersion());
+    }
+
+    [Fact]
+    public void An_installed_manifest_that_cannot_be_opened_has_no_version()
+    {
+        var r = new Rig();
+        r.Files.Unreadable.Add(Installed + @"\manifest.json");
+        Assert.Null(r.Installer.InstalledExtensionVersion());
     }
 
     [Fact]

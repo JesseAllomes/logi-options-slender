@@ -152,8 +152,25 @@ public sealed class DeviceRegistry : IDisposable
     {
         if (!_started || _disposed) return;
         Refresh();
+        TakeLateDevices();
         Evaluate(presenceChanged: true);
     });
+
+    /// <summary>The known devices of a file that could not be read at start, taken under the registry lock.</summary>
+    private void TakeLateDevices()
+    {
+        if (_store.TakeLate() is not { } late) return;
+        var now = _time.GetUtcNow();
+        foreach (var s in _slots)
+        {
+            // A device already seen this run is newer than its entry in the file.
+            if (s.Known || !late.TryGetValue(s.Device.Id, out var k)) continue;
+            s.Known = true;
+            s.First = k.First;
+            // Listed now: its sleep grace runs from now, as at start.
+            s.LastAlive = _snapshot.Any(s.Device.Matches) ? now : k.Last;
+        }
+    }
 
     private void OnTimer(object? state) => Run(() =>
     {
