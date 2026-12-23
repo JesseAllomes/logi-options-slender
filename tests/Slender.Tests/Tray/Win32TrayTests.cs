@@ -24,6 +24,32 @@ public sealed class MemoryWatchdogTests
     }
 
     [Fact]
+    public void Over_ten_ticks_the_hook_is_checked_ten_times_and_memory_and_the_firmware_page_five_times()
+    {
+        int ticks = 0, hook = 0, memory = 0, page = 0;
+        var dog = new MemoryWatchdog(() => { memory++; return 20 * Mb; }, _ => { });
+
+        for (int i = 0; i < 10; i++)
+        {
+            Assert.False(TrayApplication.WatchdogTick(ref ticks, () => hook++, dog, () => page++));
+        }
+
+        Assert.Equal((10, 5, 5), (hook, memory, page));
+    }
+
+    [Fact]
+    public void A_tick_that_asks_for_a_restart_does_not_look_at_the_firmware_page()
+    {
+        int ticks = 0, page = 0;
+        var dog = new MemoryWatchdog(() => 101 * Mb, _ => { });
+
+        bool[] restart = [.. Enumerable.Range(0, 6).Select(_ => TrayApplication.WatchdogTick(ref ticks, null, dog, () => page++))];
+
+        Assert.Equal([false, false, false, false, false, true], restart);
+        Assert.Equal(2, page);
+    }
+
+    [Fact]
     public void Below_warn_line_logs_nothing()
     {
         var (dog, log, r) = Make();

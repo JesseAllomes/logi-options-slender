@@ -85,6 +85,7 @@ public sealed class TrayApplication : IDisposable
     private UpdateCoordinator? _updates;
     private bool _readyBalloonShown, _pageBalloonShown;
     private readonly FirmwarePageLook? _pageLook; // the weekly look at Logitech's firmware page; does nothing until switched on
+    private readonly Action? _lookAtPage; // its tick, made once so that a timer tick allocates nothing
     private readonly LockKeyIndicatorState _lockKeys = new();
 
     public unsafe TrayApplication(IConfigStore store, ILogiMouse? mouse, StartupRegistration? startup = null, IForegroundApp? foreground = null, ILog? log = null, ILogiKeyboard? keyboard = null, OptionsPlusGuard? guard = null, MemoryWatchdog? watchdog = null, string? statusPath = null, SlenderConfig? config = null)
@@ -110,6 +111,7 @@ public sealed class TrayApplication : IDisposable
             _pageLook = new FirmwarePageLook(new FirmwarePageStore(stateDirectory, _log), () => new FirmwarePageClient(version),
                 Post, () => _status!.Changed(), TellFirmwarePage, () => _config!.CheckFirmwarePage, MayLookForFirmware,
                 () => _mouseFirmware.Info?.Version, () => _iconAdded, _log);
+            _lookAtPage = () => _pageLook.Tick(_lifetime.Token);
         }
 
         _status = new StatusPublisher(
@@ -658,6 +660,25 @@ public sealed class TrayApplication : IDisposable
     /// <summary>The hook check's timer runs faster than <see cref="MemoryWatchdog.Interval"/>: whether that has passed at this tick (1, 2, ...).</summary>
     internal static bool IsMinuteTick(int tick) => tick % (int)(MemoryWatchdog.Interval / LowLevelMouseHook.CheckInterval) == 0;
 
+    /// <summary>One tick of the hook check's timer: the hook every time; once a minute the memory check, then the look at the
+    /// firmware page unless the memory check asks for a restart. True: restart the tray.</summary>
+    internal static bool WatchdogTick(ref int ticks, Action? checkHook, MemoryWatchdog? watchdog, Action? lookAtPage)
+    {
+        checkHook?.Invoke();
+        if (!IsMinuteTick(++ticks))
+        {
+            return false;
+        }
+
+        if (watchdog?.Check() == WatchdogVerdict.Restart)
+        {
+            return true;
+        }
+
+        lookAtPage?.Invoke();
+        return false;
+    }
+
     private void OnTimer(nuint id)
     {
         switch (id)
@@ -692,20 +713,10 @@ public sealed class TrayApplication : IDisposable
 
                 break;
             case TimerWatchdog:
-                CheckHook?.Invoke();
-                if (!IsMinuteTick(++_watchdogTicks))
-                {
-                    break;
-                }
-
-                if (_watchdog?.Check() == WatchdogVerdict.Restart)
+                if (WatchdogTick(ref _watchdogTicks, CheckHook, _watchdog, _lookAtPage))
                 {
                     RestartRequested = true;
                     Win32.PostQuitMessage(0);
-                }
-                else
-                {
-                    _pageLook?.Tick(_lifetime.Token);
                 }
 
                 break;

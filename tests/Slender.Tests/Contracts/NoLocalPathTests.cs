@@ -11,8 +11,8 @@ public class NoLocalPathTests
 {
     private const string Driver = """
         param($Script, $Base)
-        $kinds = 'user name (UTF-8)', 'user name (UTF-16)', 'profile path (UTF-8)', 'bare user name (UTF-8)', 'does not exist', 'is empty'
-        foreach ($n in 1..9) {
+        $kinds = 'user name (UTF-8)', 'user name (UTF-16)', 'profile path (UTF-8)', 'repo folder (UTF-8)', 'bare user name (UTF-8)', 'does not exist', 'is empty'
+        foreach ($n in 1..10) {
             $allow = @{}
             if ($n -eq 9) { $allow.Allow = $env:USERPROFILE }
             $global:LASTEXITCODE = 99
@@ -55,12 +55,13 @@ public class NoLocalPathTests
             Directory.CreateDirectory(Path.Combine(cases, "7"));
             // 8 is never made
             Plant(9, "a.txt", profile, utf8);
+            Plant(10, "a.txt", Path.Combine(root.FullName, "made-up.cs"), utf8); // the script's own repo folder; other kinds may hit too
             string driver = Path.Combine(dir, "driver.ps1");
             File.WriteAllText(driver, Driver);
 
             string[] lines = Run(driver, Path.Combine(root.FullName, "scripts", "Test-NoLocalPath.ps1"), cases);
 
-            Assert.Equal(9, lines.Length);
+            Assert.Equal(10, lines.Length);
             var wrong = new List<string>(); // "case|exit|kinds", none of which holds planted text
             void Case(int n, int exit, string? kind)
             {
@@ -77,6 +78,7 @@ public class NoLocalPathTests
             Case(7, 1, "is empty");
             Case(8, 1, "does not exist");
             Case(9, 0, null);
+            Case(10, 1, "repo folder (UTF-8)");
             Assert.True(wrong.Count == 0, "cases " + string.Join(", ", wrong));
         }
         finally
