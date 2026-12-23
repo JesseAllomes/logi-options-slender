@@ -90,6 +90,30 @@ public class HookPairingTests
         Assert.False(Run(p, HookButton.Back, false, null));
     }
 
+    [Theory]
+    [InlineData(HookButton.Middle)]
+    [InlineData(HookButton.Back)]
+    [InlineData(HookButton.Forward)]
+    public void LetGo_releases_each_button_it_held_back(HookButton button)
+    {
+        var p = new HookButtonPairing();
+        Assert.True(Run(p, button, true, e => e.Handled = true));
+        var seen = new List<(HookButton, bool)>();
+        p.LetGo((_, e) => seen.Add((e.Button, e.Pressed)), new object());
+        Assert.Equal([(button, false)], seen);
+        Assert.False(Run(p, button, false, null)); // let go once: a late release passes
+    }
+
+    [Fact]
+    public void LetGo_releases_all_three_when_all_were_held()
+    {
+        var p = new HookButtonPairing();
+        foreach (var b in new[] { HookButton.Forward, HookButton.Middle, HookButton.Back }) Assert.True(Run(p, b, true, e => e.Handled = true));
+        var seen = new List<(HookButton, bool)>();
+        p.LetGo((_, e) => seen.Add((e.Button, e.Pressed)), new object());
+        Assert.Equal([(HookButton.Middle, false), (HookButton.Back, false), (HookButton.Forward, false)], seen);
+    }
+
     [Fact]
     public void NoHandlersPassesThrough()
     {

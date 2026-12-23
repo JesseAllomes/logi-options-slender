@@ -1,6 +1,9 @@
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+
+[assembly: InternalsVisibleTo("Slender.Tests")]
 
 namespace Slender.Sync;
 
@@ -138,7 +141,10 @@ public sealed class SyncManifest
         }
     }
 
-    public void Save(string path)
+    public void Save(string path) => Save(path, Thread.Sleep);
+
+    /// <summary><paramref name="wait"/> is the pause between tries, a parameter so a test can let go of the file in it.</summary>
+    internal void Save(string path, Action<int> wait)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         string temp = path + ".tmp";
@@ -153,7 +159,7 @@ public sealed class SyncManifest
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException && attempt < 6)
             {
-                Thread.Sleep(15 * attempt);
+                wait(15 * attempt);
             }
         }
     }

@@ -74,8 +74,8 @@ public sealed class JsonConfigStore : IConfigStore
     internal bool OnDefaults => _onDefaults;
 
     /// <summary>
-    /// True from the moment config.json is there but cannot be read (or, when broken, moved aside) until the program runs on what the
-    /// file says: <see cref="Adopted"/>. What Load gave then are only defaults to run on, and <see cref="Save"/> refuses, so they never
+    /// True from the moment config.json is there but cannot be read (or, when broken, moved aside), or is missing while its good copy
+    /// cannot be put back yet, until the program runs on what the file says: <see cref="Adopted"/>. What Load gave then are only defaults to run on, and <see cref="Save"/> refuses, so they never
     /// replace the user's file. ConfigFileWatcher tries again. Reading the file well is not enough: the defaults may still be in use.
     /// </summary>
     public bool Unread => _onDefaults || _held;
@@ -138,12 +138,13 @@ public sealed class JsonConfigStore : IConfigStore
 
             if (found is null)
             {
-                if (putAside && FinishRestore())
+                Restore restore = putAside ? FinishRestore() : Restore.Nothing;
+                if (restore == Restore.LookAgain)
                 {
                     continue;
                 }
 
-                return ConfigRead.Missing;
+                return restore == Restore.Waiting ? ConfigRead.Unread : ConfigRead.Missing;
             }
 
             try
@@ -168,6 +169,7 @@ public sealed class JsonConfigStore : IConfigStore
             text = found;
             if (putAside)
             {
+                _waitingTold = false;
                 KeepCopy(found);
             }
 
@@ -307,23 +309,28 @@ public sealed class JsonConfigStore : IConfigStore
 
     private string[] RestoreLeftovers() => Directory.Exists(_directory) ? Directory.GetFiles(_directory, FileName + ".*" + RestoreSuffix) : [];
 
+    private enum Restore { Nothing, LookAgain, Waiting }
+
+    private volatile bool _waitingTold; // the log and the user have been told about the wait that is on
+
     /// <summary>
     /// No config.json, but the good copy that was about to take its place is still there: the restore was cut off (a crash, the
-    /// power) after the broken file was moved aside. Puts it there now; false when there was nothing to finish.
+    /// power) after the broken file was moved aside. Puts it there now. Waiting = it cannot be done yet, so nothing may be saved.
     /// </summary>
-    private bool FinishRestore()
+    private Restore FinishRestore()
     {
         try
         {
             if (RestoreLeftovers().Length == 0)
             {
-                return false;
+                return Restore.Nothing;
             }
 
             using FileStream only = LockRestore();
             if (File.Exists(FilePath))
             {
-                return true; // the other program was in the middle of it
+                _waitingTold = false;
+                return Restore.LookAgain; // the other program was in the middle of it
             }
 
             foreach (string left in RestoreLeftovers())
@@ -337,16 +344,66 @@ public sealed class JsonConfigStore : IConfigStore
                 string? aside = Directory.GetFiles(_directory, FileName + ".bad-*").Max(StringComparer.Ordinal);
                 Volatile.Write(ref _notice, new ConfigNotice(true, aside is not null && ReadText(aside) is { } broken && IsNewer(broken)));
                 Log?.Invoke("config.json: finished putting the last good copy back", null);
-                return true;
+                _waitingTold = false;
+                return Restore.LookAgain;
             }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            Log?.Invoke("config.json: the last good copy could not be put back", e);
-            return File.Exists(FilePath);
+            bool there = File.Exists(FilePath);
+            bool waits = !there && RestoreWaits();
+            if (!waits || !_waitingTold)
+            {
+                Log?.Invoke("config.json: the last good copy could not be put back", e);
+            }
+
+            if (!waits)
+            {
+                _waitingTold = false;
+                return there ? Restore.LookAgain : Restore.Nothing;
+            }
+
+            if (!_waitingTold)
+            {
+                _waitingTold = true;
+                Volatile.Write(ref _notice, new ConfigNotice(PutBack: false, Newer: false, Waiting: true));
+            }
+
+            return Restore.Waiting;
         }
 
-        return false;
+        return Restore.Nothing;
+    }
+
+    /// <summary>
+    /// True while a copy waits to be put back that this build can use, or that cannot be read now: not known = not written over.
+    /// One try each, as this can be on the UI thread.
+    /// </summary>
+    internal bool RestoreWaits()
+    {
+        try
+        {
+            foreach (string left in RestoreLeftovers())
+            {
+                try
+                {
+                    if (CanUse(File.ReadAllBytes(left)))
+                    {
+                        return true;
+                    }
+                }
+                catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+                {
+                    // Gone since it was listed: nothing waits there.
+                }
+            }
+
+            return false;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return true;
+        }
     }
 
     /// <summary>The last good copy this build can use, or none. Throws when it is there and cannot be read.</summary>
@@ -452,7 +509,9 @@ public sealed class JsonConfigStore : IConfigStore
     public void Save(SlenderConfig config)
     {
         ArgumentNullException.ThrowIfNull(config);
-        if (Unread && File.Exists(FilePath))
+        // With no file, only a program on defaults is held back: one on good settings of its own must still be able to save them.
+        // The waiting copy is asked for first: another program may be moving it to config.json, and then the file is there for the second question.
+        if ((_onDefaults && RestoreWaits()) || (Unread && File.Exists(FilePath)))
         {
             throw new IOException("config.json could not be read yet, so it is not written over.");
         }
@@ -1152,11 +1211,15 @@ public sealed class JsonConfigStore : IConfigStore
         };
 }
 
-/// <summary>A broken config.json was moved aside: were settings put back (or defaults used), and was the file from a newer version.</summary>
-public sealed record ConfigNotice(bool PutBack, bool Newer)
+/// <summary>
+/// A broken config.json was moved aside: were settings put back (or defaults used), and was the file from a newer version.
+/// Waiting = the good copy cannot be put there yet, and nothing is saved until it is.
+/// </summary>
+public sealed record ConfigNotice(bool PutBack, bool Newer, bool Waiting = false)
 {
     /// <summary>For the tray's balloon (255 characters at most) and the settings app's message bar.</summary>
-    public string Message => (PutBack, Newer) switch
+    public string Message => Waiting ? "Slender can't open your settings yet, probably because another program is holding the file. It runs on default settings and can't save changes for now. Your settings are safe; nothing was changed. Slender keeps trying. If this stays, restart the PC."
+        : (PutBack, Newer) switch
     {
         (true, false) => "Your settings file was damaged, so Slender put back your last good settings. A copy was kept.",
         (false, false) => "Your settings file was damaged and there was no good copy, so Slender is using the default settings. A copy was kept.",
@@ -1165,5 +1228,5 @@ public sealed record ConfigNotice(bool PutBack, bool Newer)
     };
 }
 
-/// <summary>What a look at config.json found. Broken = it was not usable and has been moved aside; Unread = it is there, untouched.</summary>
+/// <summary>What a look at config.json found. Broken = it was not usable and has been moved aside; Unread = it is there, untouched, or a restore is waiting.</summary>
 internal enum ConfigRead { Read, Missing, Broken, Unread }

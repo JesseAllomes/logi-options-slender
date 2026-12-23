@@ -24,7 +24,7 @@ public sealed class LowLevelMouseHook : IInputHook
     private int _anchorX, _anchorY;
     private bool _disposed;
 
-    // Kept in fields: the tests fake them, and the once-a-minute check allocates nothing.
+    // Kept in fields: the tests fake them, and the regular check allocates nothing.
     private readonly Func<nint> _install;
     private readonly Action<nint> _unhook;
     private readonly Func<(int X, int Y)?> _cursor;
@@ -115,7 +115,13 @@ public sealed class LowLevelMouseHook : IInputHook
     private (int X, int Y)? _lastLook;   // where the cursor was at the last check
     private bool _droppedLogged;
 
-    /// <summary>Once a minute, from any thread: the check itself runs on the hook thread.</summary>
+    /// <summary>
+    /// How often to call <see cref="CheckAlive"/>. A call heard just before the hook was dropped hides that from one look, so two
+    /// looks have to fit in the minute within which a dropped hook is to be back.
+    /// </summary>
+    public static readonly TimeSpan CheckInterval = TimeSpan.FromSeconds(30);
+
+    /// <summary>Every <see cref="CheckInterval"/>, from any thread: the check itself runs on the hook thread.</summary>
     public void CheckAlive()
     {
         uint id = _threadId;

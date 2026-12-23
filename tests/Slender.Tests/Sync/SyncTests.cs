@@ -1,7 +1,9 @@
 using System.Text;
+using System.Threading.Channels;
 using Slender.Engine;
 using Slender.Engine.Config;
 using Slender.Sync;
+using Slender.Tray;
 
 namespace Slender.Tests.Sync;
 
@@ -224,7 +226,7 @@ public sealed class SyncManifestTests : IDisposable
     }
 
     [Fact]
-    public async Task Manifest_save_retries_while_the_file_is_briefly_locked()
+    public void Manifest_save_retries_while_the_file_is_briefly_locked()
     {
         string dir = Path.Combine(Path.GetTempPath(), "slender-sync-test-" + Guid.NewGuid().ToString("N"));
         try
@@ -233,15 +235,12 @@ public sealed class SyncManifestTests : IDisposable
             new SyncManifest { RemoteETag = "old" }.Save(path);
 
             var held = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
-            var release = Task.Run(async () =>
-            {
-                await Task.Delay(40);
-                held.Dispose();
-            });
+            int waits = 0;
 
-            new SyncManifest { RemoteETag = "new" }.Save(path);
-            await release;
+            // Let go inside the wait step, so no clock decides whether the lock outlives the tries.
+            new SyncManifest { RemoteETag = "new" }.Save(path, _ => { waits++; held.Dispose(); });
 
+            Assert.True(waits >= 1, "the first try was refused");
             Assert.Equal("new", SyncManifest.Load(path).RemoteETag);
         }
         finally
@@ -736,11 +735,130 @@ public sealed class SyncRestoredTests : IDisposable
         Assert.Equal(Theirs, Cloud);
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)] // the cloud changed too
+    [InlineData(true, false)] // the waiting copy is held by another program
+    // No restored mark here and the second round is called by hand; Sync_starts_again_by_itself_... has the real sequence.
+    public async Task A_waiting_restore_stops_sync_until_it_is_finished(bool held, bool cloudChanged)
+    {
+        JsonConfigStore store = Store();
+        store.Save(With(3));
+        await Real().SyncNowAsync();
+        store.Save(With(5)); // never reached the cloud
+        byte[] own = File.ReadAllBytes(store.FilePath);
+        string waiting = store.FilePath + ".4242.restore.tmp";
+        File.Move(store.FilePath, waiting);
+        if (cloudChanged) _graph.SetRemote(Theirs);
+        byte[] manifest = File.ReadAllBytes(ManifestPath);
+        string etag = _graph.Remote!.ETag;
+        int puts = _graph.Puts;
+
+        using (held ? new FileStream(waiting, FileMode.Open, FileAccess.Read, FileShare.None) : null)
+        {
+            Assert.Equal(SyncOutcome.Failed, (await Real().SyncNowAsync()).Outcome);
+        }
+
+        Assert.False(File.Exists(store.FilePath));
+        Assert.Equal(own, File.ReadAllBytes(waiting));
+        Assert.Equal(puts, _graph.Puts);
+        Assert.Equal(etag, _graph.Remote!.ETag);
+        Assert.Empty(_graph.Backups);
+        Assert.Equal(manifest, File.ReadAllBytes(ManifestPath));
+
+        File.Move(waiting, store.FilePath); // the restore finished
+
+        Assert.Equal(cloudChanged ? SyncOutcome.ConflictKeptLocal : SyncOutcome.Pushed, (await Real().SyncNowAsync()).Outcome);
+        Assert.Equal(own, File.ReadAllBytes(store.FilePath));
+        Assert.Equal(own, _graph.Remote!.Content);
+        string[] backed = cloudChanged ? [Theirs] : [];
+        Assert.Equal(backed, Backed);
+    }
+
+    private sealed class AllLines : ILog
+    {
+        public List<string> Lines { get; } = [];
+        public void Info(string message) { lock (Lines) Lines.Add(message); }
+        public void Error(string message, Exception? ex = null) { lock (Lines) Lines.Add(message); }
+    }
+
+    [Fact]
+    public async Task Sync_starts_again_by_itself_once_the_waiting_restore_is_finished()
+    {
+        // A real restore, so the mark is the one it writes; then as if it had been cut off before the last move.
+        JsonConfigStore damaged = await DamagedAfterTheCopyFailed();
+        damaged.Load();
+        string waiting = damaged.FilePath + ".4242.restore.tmp";
+        File.Move(damaged.FilePath, waiting);
+        byte[] own = File.ReadAllBytes(waiting);
+        byte[] cloud = _graph.Remote!.Content;
+        string etag = _graph.Remote.ETag;
+        byte[] manifest = File.ReadAllBytes(ManifestPath);
+        int puts = _graph.Puts;
+        using var held = new FileStream(Path.Combine(_dir, "config.restore.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        JsonConfigStore store = Store();
+        store.Load();
+        Assert.True(store.Unread);
+        Assert.True(File.Exists(store.RestoredMarkPath));
+
+        var log = new AllLines();
+        var rounds = Channel.CreateUnbounded<SyncResult>();
+        using var sync = new BackgroundSync(Real(), log, TimeSpan.FromMilliseconds(50));
+        sync.Completed += r => rounds.Writer.TryWrite(r);
+        using var watcher = new ConfigFileWatcher(store);
+        watcher.Changed += (_, _) =>
+        {
+            watcher.Taken(); // as TrayApplication does, then Program on ConfigChanged
+            sync.NotifyConfigChanged();
+        };
+        async Task<SyncResult> Next() => await rounds.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(30));
+
+        await sync.StartAsync();
+
+        SyncResult first = await Next();
+        Assert.Equal(SyncOutcome.Failed, first.Outcome);
+        Assert.Contains("still being put back", first.Message);
+        Assert.False(File.Exists(store.FilePath));
+        Assert.Equal(puts, _graph.Puts);
+        Assert.Equal(etag, _graph.Remote!.ETag);
+        Assert.Empty(_graph.Backups);
+        Assert.Equal(manifest, File.ReadAllBytes(ManifestPath));
+        lock (log.Lines) Assert.Single(log.Lines);
+
+        held.Dispose(); // from here the test only waits
+
+        SyncResult second = await Next();
+        Assert.Equal(SyncOutcome.Pulled, second.Outcome);
+        KeyValuePair<string, byte[]> backup = Assert.Single(_graph.Backups);
+        Assert.Equal("config.restored-20261015T101500Z.json", backup.Key);
+        Assert.Equal(own, backup.Value);
+        Assert.Equal(cloud, File.ReadAllBytes(store.FilePath));
+        Assert.Equal(puts, _graph.Puts);
+        Assert.False(File.Exists(store.RestoredMarkPath));
+
+        // The pulled file is a change too, so one more round follows. Waited for, so none is running when the folder goes.
+        Assert.Equal(SyncOutcome.UpToDate, (await Next()).Outcome);
+        Assert.Single(_graph.Backups);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("{ half")] // a waiting copy that cannot be used does not count
+    public async Task No_settings_file_and_no_usable_waiting_copy_takes_the_cloud_copy(string? waiting)
+    {
+        Directory.CreateDirectory(_dir);
+        if (waiting is not null) File.WriteAllText(Path.Combine(_dir, "config.json.4242.restore.tmp"), waiting);
+        _graph.SetRemote(Theirs);
+
+        Assert.Equal(SyncOutcome.Pulled, (await Real().SyncNowAsync()).Outcome);
+        Assert.Equal(Theirs, File.ReadAllText(Path.Combine(_dir, "config.json")));
+    }
+
     // The next three run the real settings store, file and mark together, as the programs do.
 
     private JsonConfigStore Store() => new(_dir) { Wait = _ => { } };
 
-    private SyncService Real() => Create(new FileConfigFile(Path.Combine(_dir, "config.json")), new FileRestoredMark(Path.Combine(_dir, "config.restored")));
+    private SyncService Real() => Create(new FileConfigFile(Path.Combine(_dir, "config.json"), JsonConfigStore.CanUse), new FileRestoredMark(Path.Combine(_dir, "config.restored")));
 
     private static SlenderConfig With(int columns) => SlenderConfig.Default with { Excel = new ExcelSettings(true, columns) };
 

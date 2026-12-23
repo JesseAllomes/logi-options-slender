@@ -213,7 +213,12 @@ public class DeviceEventTests
     public async Task Wheel_mode_is_read_on_connect_after_our_toggle_and_from_events()
     {
         byte mode = 2; // ratchet
-        var dev = MouseDevice(() => Volatile.Read(ref mode), d => d.Handlers[(SmartShift, 2)] = p => { Volatile.Write(ref mode, p[0]); return []; });
+        int reads = 0; // 0x2111 reads answered
+        var dev = MouseDevice(() => Volatile.Read(ref mode), d =>
+        {
+            d.Handlers[(SmartShift, 1)] = _ => { byte[] r = [Volatile.Read(ref mode), 10, 75]; Interlocked.Increment(ref reads); return r; };
+            d.Handlers[(SmartShift, 2)] = p => { Volatile.Write(ref mode, p[0]); return []; };
+        });
         var t = dev.NewTransport();
         var f = new FakeFactory();
         f.Enqueue(t);
@@ -232,8 +237,15 @@ public class DeviceEventTests
 
         // The wheel's own button flips it back; the device sends a 0x2111 event (p[0] = new mode) and the read confirms.
         Volatile.Write(ref mode, 2);
+        int answered = Volatile.Read(ref reads);
         t.Inject(Event(SmartShift, 0, 2, 10, 75));
         await Wait.UntilAsync(() => mouse.WheelMode == WheelMode.Ratchet);
+
+        // The event alone already set the mode. Its confirming read must be over before the wheel is flipped again, or it reads
+        // the old mode late. A further request gets through only after that answer has arrived (one request in flight at a time).
+        // Applying it follows at once on the same thread, which nothing outside the mouse can see.
+        await Wait.UntilAsync(() => Volatile.Read(ref reads) > answered);
+        Assert.NotNull(await mouse.GetWheelResistanceAsync(CancellationToken.None));
 
         // 0x2121 event 1 "ratchet switch", p[0] bit0 = ratchet, confirmed by the 0x2111 read that follows.
         Volatile.Write(ref mode, 1);

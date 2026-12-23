@@ -25,6 +25,10 @@ public sealed class BatteryHistory
     private bool _unsaved;
     private bool _refused; // the trouble is logged once, not at every reading
 
+    // The two file steps a try consists of, so the tests can count the tries.
+    internal Func<string, string> Read { get; init; } = File.ReadAllText;
+    internal Action<string, string> Move { get; init; } = static (from, to) => File.Move(from, to, overwrite: true);
+
     public BatteryHistory(string? path = null, Func<DateTimeOffset>? now = null, ILog? log = null)
     {
         _path = path ?? Path.Combine(SlenderPaths.LocalDirectory, "battery-history.json");
@@ -76,7 +80,7 @@ public sealed class BatteryHistory
         if (_loaded) return _devices;
         try
         {
-            var file = JsonSerializer.Deserialize(File.ReadAllText(_path), BatteryJsonContext.Default.BatteryHistoryFile);
+            var file = JsonSerializer.Deserialize(Read(_path), BatteryJsonContext.Default.BatteryHistoryFile);
             DateTimeOffset now = _now();
             var read = new Dictionary<string, List<BatterySample>>();
             foreach (var (id, rows) in file?.Devices ?? [])
@@ -103,6 +107,7 @@ public sealed class BatteryHistory
             _loaded = true;
         }
 
+        if (_loaded) _refused = false; // the trouble is over, so the next one is news; Load returns early from now on
         return _devices;
     }
 
@@ -131,7 +136,7 @@ public sealed class BatteryHistory
             string? dir = Path.GetDirectoryName(_path);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
             File.WriteAllText(temp, JsonSerializer.Serialize(file, BatteryJsonContext.Default.BatteryHistoryFile));
-            File.Move(temp, _path, overwrite: true);
+            Move(temp, _path);
             _unsaved = false;
             _refused = false;
         }

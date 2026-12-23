@@ -690,4 +690,315 @@ public sealed class JsonConfigStoreTests : IDisposable
         Assert.False(store.Unread);
         Assert.True(File.Exists(FilePath));
     }
+
+    [Fact]
+    public void A_file_made_while_the_copy_is_being_moved_in_is_kept_and_read()
+    {
+        Quick().Save(Users);
+        File.WriteAllText(FilePath, "{ half");
+        string theirs = Theirs();
+        // The store's own temp file, held so it can be written but not moved: the move is tried again, and Wait gives the moment.
+        string temp = $"{FilePath}.{Environment.ProcessId}.restore.tmp";
+        File.WriteAllText(temp, "");
+        using var held = new FileStream(temp, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        var store = new JsonConfigStore(_dir)
+        {
+            Wait = _ =>
+            {
+                if (File.Exists(FilePath) || Bad.Length == 0) return;
+                held.Dispose();
+                File.WriteAllText(FilePath, theirs);
+            },
+        };
+
+        SlenderConfig loaded = store.Load();
+
+        Assert.Equal(theirs, File.ReadAllText(FilePath));
+        Assert.Equal(SlenderConfig.Default.LaunchAtLogin, loaded.LaunchAtLogin);
+        Assert.False(store.Unread);
+        Assert.Equal(new ConfigNotice(PutBack: true, Newer: false), store.TakeNotice());
+        Assert.False(File.Exists(temp));
+    }
+
+    [Theory]
+    [InlineData("config.restore.lock")]
+    [InlineData("config.json.4242.restore.tmp")]
+    public void A_restore_that_cannot_be_finished_is_logged_and_finished_at_a_later_start(string heldName)
+    {
+        Quick().Save(Users);
+        string good = File.ReadAllText(FilePath);
+        File.WriteAllText(FilePath + ".bad-1", "{ half");
+        File.Move(FilePath, FilePath + ".4242.restore.tmp");
+        var logged = new List<string>();
+        var store = new JsonConfigStore(_dir) { Wait = _ => { }, Log = (m, _) => logged.Add(m) };
+
+        using (new FileStream(Path.Combine(_dir, heldName), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None)) store.Load();
+
+        Assert.Equal("config.json: the last good copy could not be put back", Assert.Single(logged));
+        Assert.Equal(WaitingNotice, store.TakeNotice());
+        Assert.True(store.Unread);
+        Assert.False(File.Exists(FilePath));
+        Assert.Equal(good, File.ReadAllText(FilePath + ".4242.restore.tmp"));
+
+        Assert.Equal(Users.LaunchAtLogin, Quick().Load().LaunchAtLogin);
+        Assert.Equal(good, File.ReadAllText(FilePath));
+    }
+
+    private static ConfigNotice WaitingNotice => new(PutBack: false, Newer: false, Waiting: true);
+
+    private string Waiting => FilePath + ".4242.restore.tmp";
+
+    /// <summary>A restore cut off after the broken file was moved aside: no config.json, the good copy still waiting.</summary>
+    private string CutOffRestore()
+    {
+        Quick().Save(Users);
+        string good = File.ReadAllText(FilePath);
+        File.WriteAllText(FilePath + ".bad-1", "{ half");
+        File.Move(FilePath, Waiting);
+        return good;
+    }
+
+    private FileStream HoldFile(string name) => new(Path.Combine(_dir, name), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+
+    [Theory]
+    [InlineData("config.restore.lock")]
+    [InlineData("config.json.4242.restore.tmp")]
+    public void While_a_restore_waits_nothing_is_saved_the_user_is_told_and_saving_comes_back(string heldName)
+    {
+        string good = CutOffRestore();
+        var logged = new List<string>();
+        var store = new JsonConfigStore(_dir) { Wait = _ => { }, Log = (m, _) => logged.Add(m) };
+        var raised = new List<SlenderConfig>();
+        var told = new List<ConfigNotice>();
+        using (HoldFile(heldName))
+        {
+            SlenderConfig fallback = store.Load();
+
+            Assert.Equal(SlenderConfig.Default.LaunchAtLogin, fallback.LaunchAtLogin);
+            Assert.True(store.Unread);
+            Assert.Single(logged);
+            ConfigNotice notice = Assert.IsType<ConfigNotice>(store.TakeNotice()); // what the tray and Settings ask after Load
+            Assert.Equal(WaitingNotice, notice);
+            Assert.Equal("Slender can't open your settings yet, probably because another program is holding the file. It runs on default settings and can't save changes for now. Your settings are safe; nothing was changed. Slender keeps trying. If this stays, restart the PC.", notice.Message);
+            Assert.Throws<IOException>(() => store.Save(fallback));
+            Assert.False(File.Exists(FilePath));
+        }
+
+        Assert.Equal(good, File.ReadAllText(Waiting));
+        Assert.Equal(good, File.ReadAllText(Copy));
+        Assert.Throws<IOException>(() => store.Save(SlenderConfig.Default)); // let go, but nothing has put it back yet
+
+        using (var watcher = new ConfigFileWatcher(store))
+        {
+            watcher.Changed += (_, c) => raised.Add(c);
+            watcher.Noticed += (_, _) =>
+            {
+                if (store.TakeNotice() is { } n) told.Add(n);
+            };
+
+            watcher.CheckNow();
+
+            Assert.Equal(Users.LaunchAtLogin, raised[^1].LaunchAtLogin);
+            Assert.Equal(good, File.ReadAllText(FilePath));
+            Assert.Equal(new ConfigNotice(PutBack: true, Newer: false), Assert.Single(told));
+            Assert.Throws<IOException>(() => store.Save(SlenderConfig.Default)); // the program still runs on the defaults
+
+            watcher.Taken();
+            SlenderConfig changed = raised[^1] with { Keyboard = raised[^1].Keyboard with { FnLock = !raised[^1].Keyboard.FnLock } };
+            store.Save(changed);
+            watcher.NoteOwnWrite();
+
+            SlenderConfig next = Quick().Load();
+            Assert.Equal(Users.LaunchAtLogin, next.LaunchAtLogin);
+            Assert.Equal(changed.Keyboard.FnLock, next.Keyboard.FnLock);
+        }
+    }
+
+    [Fact]
+    public void Each_look_while_the_restore_waits_keeps_saving_refused_and_says_nothing_new()
+    {
+        CutOffRestore();
+        var logged = new List<string>();
+        var store = new JsonConfigStore(_dir) { Wait = _ => { }, Log = (m, _) => logged.Add(m) };
+        using FileStream held = HoldFile("config.restore.lock");
+        SlenderConfig fallback = store.Load();
+        Assert.Equal(WaitingNotice, store.TakeNotice());
+        SlenderConfig? taken = null;
+        using var watcher = new ConfigFileWatcher(store);
+        watcher.Changed += (_, c) => taken = c;
+
+        for (int look = 0; look < 2; look++)
+        {
+            watcher.CheckNow();
+
+            Assert.True(store.Unread);
+            Assert.Throws<IOException>(() => store.Save(fallback));
+            Assert.False(watcher.RunsOnFile());
+        }
+
+        Assert.Single(logged);
+        Assert.Null(store.TakeNotice());
+        held.Dispose();
+
+        Assert.False(watcher.RunsOnFile()); // let go, not put back yet
+        watcher.CheckNow();
+        Assert.NotNull(taken);
+        watcher.Taken();
+        Assert.True(watcher.RunsOnFile());
+    }
+
+    [Fact]
+    public async Task The_watcher_looks_again_by_itself_until_the_restore_is_finished()
+    {
+        CutOffRestore();
+        FileStream held = HoldFile("config.restore.lock");
+        using var release = held;
+        int waits = 0;
+        // Five waits each for the load and for every look: the eleventh is in the second look, so the first one found it held.
+        var store = new JsonConfigStore(_dir)
+        {
+            Wait = _ =>
+            {
+                if (Interlocked.Increment(ref waits) == 11) held.Dispose();
+            },
+        };
+        store.Load();
+        var taken = new TaskCompletionSource<SlenderConfig>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var watcher = new ConfigFileWatcher(store);
+        watcher.Changed += (_, c) => taken.TrySetResult(c);
+
+        SlenderConfig users = await taken.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        watcher.Taken();
+        store.Save(users);
+
+        Assert.True(waits >= 11);
+        Assert.Equal(Users.LaunchAtLogin, Quick().Load().LaunchAtLogin);
+    }
+
+    [Fact]
+    public void A_restore_first_found_waiting_by_the_watcher_is_told_too()
+    {
+        CutOffRestore();
+        File.WriteAllText(FilePath, "{}");
+        var store = Quick();
+        using (new FileStream(FilePath, FileMode.Open, FileAccess.Read, FileShare.None)) store.Load(); // held: no restore yet
+        Assert.Null(store.TakeNotice());
+        File.Delete(FilePath);
+        var told = new List<ConfigNotice>();
+
+        using (HoldFile("config.restore.lock"))
+        {
+            using var watcher = new ConfigFileWatcher(store);
+            watcher.Noticed += (_, _) =>
+            {
+                if (store.TakeNotice() is { } n) told.Add(n);
+            };
+            watcher.CheckNow();
+
+            Assert.Equal(WaitingNotice, Assert.Single(told));
+            Assert.Throws<IOException>(() => store.Save(SlenderConfig.Default));
+        }
+    }
+
+    [Fact]
+    public void A_waiting_copy_that_cannot_be_used_locks_nobody_out_of_saving()
+    {
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(Waiting, "{ half");
+        var store = Quick();
+
+        SlenderConfig loaded;
+        using (HoldFile("config.restore.lock")) loaded = store.Load();
+
+        Assert.Equal(SlenderConfig.Default.LaunchAtLogin, loaded.LaunchAtLogin);
+        Assert.False(store.Unread);
+        Assert.Null(store.TakeNotice());
+        store.Save(Users);
+        Assert.True(File.Exists(FilePath));
+    }
+
+    [Fact]
+    public void A_first_start_has_nothing_to_wait_for()
+    {
+        var store = Quick();
+
+        store.Load();
+
+        Assert.False(store.Unread);
+        Assert.Null(store.TakeNotice());
+    }
+
+    [Fact]
+    public void A_program_on_good_settings_may_save_them_while_a_copy_waits()
+    {
+        Quick().Save(Users);
+        var store = Quick();
+        SlenderConfig running = store.Load();
+        File.Move(FilePath, Waiting);
+        store.Hold(); // as the watcher does for a file it could not read
+
+        using (HoldFile("config.restore.lock")) store.Save(running);
+
+        Assert.True(File.Exists(FilePath));
+    }
+
+    [Fact]
+    public void A_file_that_is_different_at_every_look_is_left_unread()
+    {
+        string theirs = Theirs();
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(FilePath + ".4242.restore.tmp", "{ half");
+        string lockPath = Path.Combine(_dir, "config.restore.lock");
+        FileStream Hold(string path) => new(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        FileStream? restoring = Hold(lockPath), writing = null;
+        int looks = 0;
+        // Another program in turns: finishing its restore (the file appears, held), then taking the file away again.
+        var store = new JsonConfigStore(_dir)
+        {
+            Wait = _ =>
+            {
+                if (restoring is not null)
+                {
+                    restoring.Dispose();
+                    restoring = null;
+                    writing = Hold(FilePath); // written through the stream that holds it, so no other program gets in between
+                    writing.Write(System.Text.Encoding.UTF8.GetBytes(theirs));
+                    writing.Flush();
+                    looks++;
+                }
+                else if (writing is not null)
+                {
+                    writing.Dispose();
+                    writing = null;
+                    File.Delete(FilePath);
+                    restoring = Hold(lockPath);
+                }
+            },
+        };
+
+        try
+        {
+            store.Load();
+        }
+        finally
+        {
+            restoring?.Dispose();
+            writing?.Dispose();
+        }
+
+        Assert.Equal(3, looks);
+        Assert.True(store.Unread);
+        Assert.Equal(theirs, File.ReadAllText(FilePath));
+        Assert.Empty(Bad);
+        Assert.False(File.Exists(Mark));
+        Assert.False(File.Exists(Copy));
+    }
+
+    /// <summary>Settings another program writes: not the ones the last good copy holds.</summary>
+    private string Theirs()
+    {
+        var other = new JsonConfigStore(Path.Combine(_dir, "theirs"));
+        other.Save(SlenderConfig.Default);
+        return File.ReadAllText(other.FilePath);
+    }
 }
