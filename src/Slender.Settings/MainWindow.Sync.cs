@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Slender.Engine.Config;
 using Slender.Settings.Views;
 using Slender.Sync;
 
@@ -15,7 +16,7 @@ public sealed partial class MainWindow
     private bool _syncBusy;
     private string? _syncMessage;
 
-    private SyncService Sync => _sync ??= SyncServiceFactory.Create();
+    private SyncService Sync => _sync ??= SyncServiceFactory.Create(JsonConfigStore.CanUse);
 
     private void BuildSyncSection()
     {

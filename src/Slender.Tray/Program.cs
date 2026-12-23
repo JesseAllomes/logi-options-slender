@@ -212,7 +212,7 @@ static class Program
 
         // Settings sync (OneDrive app folder). Inert until the user has set up sign-in and signed in; never blocks the tray.
         SyncSettings syncSettings = SyncSettings.LoadDefault();
-        using var sync = new BackgroundSync(SyncServiceFactory.Create(), log);
+        using var sync = new BackgroundSync(SyncServiceFactory.Create(JsonConfigStore.CanUse), log);
         _ = sync.StartAsync();
         string? updateSource = VelopackUpdateBackend.ResolveSource(syncSettings.UpdateSource);
         var updateBackend = new VelopackUpdateBackend(updateSource);

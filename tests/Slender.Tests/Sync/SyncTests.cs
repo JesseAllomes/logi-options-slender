@@ -1,4 +1,6 @@
 using System.Text;
+using Slender.Engine;
+using Slender.Engine.Config;
 using Slender.Sync;
 
 namespace Slender.Tests.Sync;
@@ -185,7 +187,7 @@ public sealed class SyncManifestTests : IDisposable
     public async Task Unconfigured_service_reports_not_configured_and_never_touches_anything()
     {
         var file = new FileConfigFile(Path.Combine(_dir, "config.json"));
-        var svc = new SyncService(new SyncSettings(null, null), null, null, file, Path.Combine(_dir, "sync.json"));
+        var svc = new SyncService(new SyncSettings(null, null), null, null, file, Path.Combine(_dir, "sync.json"), JsonConfigStore.CanUse);
 
         Assert.False(svc.IsConfigured);
         Assert.Null(await svc.GetAccountAsync());
@@ -264,8 +266,13 @@ public sealed class SyncManifestTests : IDisposable
 
 public sealed class SyncServiceTests : IDisposable
 {
-    private const string Mine = "{\"version\":2,\"who\":\"mine\"}";
-    private const string Theirs = "{\"version\":2,\"who\":\"theirs\"}";
+    private const string Mine = "{\"version\":2,\"profiles\":[],\"who\":\"mine\"}";
+    private const string Theirs = "{\"version\":2,\"profiles\":[],\"who\":\"theirs\"}";
+    private const string UnknownAction = "{\"version\":2,\"profiles\":[{\"bindings\":{\"0x00C3\":{\"type\":\"fromANewerSlender\"}}}]}";
+
+    private static readonly string NewerVersion = $"{{\"version\":{SlenderConfig.CurrentVersion + 1},\"profiles\":[]}}";
+
+    public static TheoryData<string> NotUsable => new() { UnknownAction, NewerVersion };
 
     private readonly string _dir = Path.Combine(Path.GetTempPath(), "slender-sync-test-" + Guid.NewGuid().ToString("N"));
     private readonly FakeAuth _auth = new();
@@ -284,7 +291,7 @@ public sealed class SyncServiceTests : IDisposable
     private string ManifestPath => Path.Combine(_dir, "sync.json");
 
     private SyncService Create() => new(
-        new SyncSettings("11111111-2222-3333-4444-555555555555", null), _auth, _graph, _file, ManifestPath, () => _now);
+        new SyncSettings("11111111-2222-3333-4444-555555555555", null), _auth, _graph, _file, ManifestPath, JsonConfigStore.CanUse, () => _now);
 
     [Fact]
     public async Task Signed_out_does_nothing()
@@ -335,7 +342,7 @@ public sealed class SyncServiceTests : IDisposable
         _file.Set(Mine);
         SyncService svc = Create();
         await svc.SyncNowAsync();
-        _file.Set("{\"version\":2,\"who\":\"edited\"}");
+        _file.Set(Mine.Replace("mine", "edited"));
 
         Assert.Equal(SyncOutcome.Pushed, (await svc.SyncNowAsync()).Outcome);
         Assert.Contains("edited", Encoding.UTF8.GetString(_graph.Remote!.Content));
@@ -349,7 +356,7 @@ public sealed class SyncServiceTests : IDisposable
         SyncService svc = Create();
         await svc.SyncNowAsync();
         _graph.SetRemote(Theirs);
-        _file.Set("{\"version\":2,\"who\":\"local-edit\"}");
+        _file.Set(Mine.Replace("mine", "local-edit"));
 
         SyncResult r = await svc.SyncNowAsync();
         Assert.Equal(SyncOutcome.ConflictKeptLocal, r.Outcome);
@@ -396,6 +403,116 @@ public sealed class SyncServiceTests : IDisposable
         SyncResult r = await Create().SyncNowAsync();
         Assert.Equal(SyncOutcome.Failed, r.Outcome);
         Assert.Null(_file.Content);
+    }
+
+    [Fact]
+    public async Task Unreadable_remote_is_backed_up_and_replaced_as_before()
+    {
+        _graph.SetRemote("not json at all");
+        _file.Set(Mine);
+        Assert.Equal(SyncOutcome.ConflictKeptLocal, (await Create().SyncNowAsync()).Outcome);
+        Assert.Equal("not json at all", Encoding.UTF8.GetString(Assert.Single(_graph.Backups).Value));
+        Assert.Equal(Mine, Encoding.UTF8.GetString(_graph.Remote!.Content));
+    }
+
+    [Theory]
+    [MemberData(nameof(NotUsable))]
+    public async Task Settings_this_build_cannot_use_are_not_pulled_and_never_pushed_over(string newer)
+    {
+        _file.Set(Mine);
+        SyncService svc = Create();
+        await svc.SyncNowAsync();
+        string manifest = File.ReadAllText(ManifestPath);
+        _graph.SetRemote(newer);
+
+        await RefusedAsync(Mine);
+        await RefusedAsync(Mine);
+        string edited = Mine.Replace("mine", "edited");
+        _file.Set(edited);
+        await RefusedAsync(edited);
+        await RefusedAsync(edited);
+
+        async Task RefusedAsync(string local)
+        {
+            SyncResult r = await svc.SyncNowAsync();
+            Assert.Equal(SyncOutcome.Failed, r.Outcome);
+            Assert.Equal(SyncService.RemoteNotUsableMessage, r.Message);
+            Assert.Equal(local, _file.Text);
+            Assert.Equal(newer, Encoding.UTF8.GetString(_graph.Remote!.Content));
+            Assert.Equal(1, _graph.Puts); // the first sync
+            Assert.Empty(_graph.Backups);
+            Assert.Equal(manifest, File.ReadAllText(ManifestPath));
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(NotUsable))]
+    public async Task A_fresh_pc_does_not_take_settings_it_cannot_use(string newer)
+    {
+        _graph.SetRemote(newer);
+        SyncService svc = Create();
+        Assert.Equal(SyncOutcome.Failed, (await svc.SyncNowAsync()).Outcome);
+        Assert.Null(_file.Content);
+
+        _file.Set(Mine); // the first settings saved here do not go over them either
+        Assert.Equal(SyncOutcome.Failed, (await svc.SyncNowAsync()).Outcome);
+        Assert.Equal(newer, Encoding.UTF8.GetString(_graph.Remote!.Content));
+        Assert.Equal(0, _graph.Puts);
+        Assert.Empty(_graph.Backups);
+    }
+
+    [Theory]
+    [MemberData(nameof(NotUsable))]
+    public async Task The_same_unusable_file_on_both_sides_is_not_pushed_over_later(string newer)
+    {
+        _file.Set(newer);
+        _graph.SetRemote(newer);
+        SyncService svc = Create();
+        Assert.Equal(SyncOutcome.Failed, (await svc.SyncNowAsync()).Outcome);
+        Assert.False(File.Exists(ManifestPath));
+
+        _file.Set(Mine); // moved aside at the start, and defaults saved
+        Assert.Equal(SyncOutcome.Failed, (await svc.SyncNowAsync()).Outcome);
+        Assert.Equal(newer, Encoding.UTF8.GetString(_graph.Remote!.Content));
+        Assert.Equal(0, _graph.Puts);
+    }
+
+    [Fact]
+    public async Task Settings_with_a_BOM_are_pulled_and_a_BOM_does_not_hide_unusable_ones()
+    {
+        _file.Set(Mine);
+        SyncService svc = Create();
+        await svc.SyncNowAsync();
+
+        _graph.SetRemote("\uFEFF" + NewerVersion);
+        Assert.Equal(SyncService.RemoteNotUsableMessage, (await svc.SyncNowAsync()).Message);
+        Assert.Equal(Mine, _file.Text);
+
+        _graph.SetRemote("\uFEFF" + Theirs);
+        Assert.Equal(SyncOutcome.Pulled, (await svc.SyncNowAsync()).Outcome);
+        Assert.Equal(_graph.Remote!.Content, _file.Content);
+    }
+
+    [Theory]
+    [InlineData("not json at all")]
+    [InlineData("")]
+    [InlineData(UnknownAction)]
+    public async Task A_local_file_that_cannot_be_used_is_not_pushed(string broken)
+    {
+        _file.Set(broken);
+        SyncService svc = Create();
+        SyncResult first = await svc.SyncNowAsync(); // nothing in the cloud yet
+        Assert.Equal(SyncOutcome.Failed, first.Outcome);
+        Assert.Equal(SyncService.LocalNotUsableMessage, first.Message);
+        Assert.Null(_graph.Remote);
+
+        _graph.SetRemote(Theirs); // both sides
+        Assert.Equal(SyncOutcome.Failed, (await svc.SyncNowAsync()).Outcome);
+        Assert.Equal(Theirs, Encoding.UTF8.GetString(_graph.Remote!.Content));
+        Assert.Equal(broken, _file.Text);
+        Assert.Equal(0, _graph.Puts);
+        Assert.Empty(_graph.Backups);
+        Assert.False(File.Exists(ManifestPath));
     }
 
     [Fact]

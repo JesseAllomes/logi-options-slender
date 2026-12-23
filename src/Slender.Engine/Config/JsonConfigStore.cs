@@ -138,6 +138,22 @@ public sealed class JsonConfigStore : IConfigStore
         Known = true;
     }
 
+    /// <summary>True when this build can run on a config.json with these bytes. Text is decoded as File.ReadAllText does it, so a leading BOM is dropped.</summary>
+    public static bool CanUse(byte[] content)
+    {
+        ArgumentNullException.ThrowIfNull(content);
+        try
+        {
+            using var reader = new StreamReader(new MemoryStream(content, writable: false), Encoding.UTF8);
+            _ = Parse(reader.ReadToEnd());
+            return true;
+        }
+        catch (Exception e) when (e is JsonException or FormatException or InvalidOperationException or ArgumentException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>Parses the file text. Throws FormatException (or JsonException) on anything unusable.</summary>
     internal static SlenderConfig Parse(string text)
     {
