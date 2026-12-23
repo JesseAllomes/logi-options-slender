@@ -31,6 +31,7 @@ public class FirmwareFlowTests
         public readonly TaskCompletionSource Acted = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public ManualResetEventSlim? ReadGate;
         public int Reads;
+        public Action<int>? OnRead;
         public FirmwareFlow Flow;
 
         public Rig(OptionsPlusFacts facts)
@@ -44,8 +45,9 @@ public class FirmwareFlowTests
 
         public OptionsPlusFacts Read()
         {
-            Interlocked.Increment(ref Reads);
+            int read = Interlocked.Increment(ref Reads);
             ReadGate?.Wait(TimeSpan.FromSeconds(30));
+            OnRead?.Invoke(read);
             return Facts;
         }
 
@@ -499,6 +501,26 @@ public class FirmwareFlowTests
     }
 
     [Fact]
+    public void A_device_with_no_version_from_before_only_shows_the_new_one()
+    {
+        var rig = new Rig(SwitchedOff) { Record = Rec(FirmwareStep.Checking) with { Before = new Dictionary<string, string>() } };
+        rig.Status = StatusOf(rig.Now, "RBM 27.03.0019", "MPK 10.00.0010");
+        Assert.Equal(["MX Master 4: now 27.3.19", "ERGO K860: now 10.0.10"], rig.View().Lines);
+    }
+
+    [Theory]
+    [InlineData(false, "MX Master 4: 27.1.16 to 27.3.19")]
+    [InlineData(true, "MX Master 4: Move the mouse to read the version.")]
+    public async Task What_the_tray_read_before_the_click_counts_only_when_it_had_taken_the_devices_back(bool paused, string line)
+    {
+        var rig = new Rig(SwitchedOff with { ServiceDisabled = false }) { Record = Rec(FirmwareStep.Updating) };
+        rig.Status = StatusOf(Rec(FirmwareStep.Updating).StepAt.AddMinutes(10), "RBM 27.03.0019", "MPK 10.00.0010", paused: paused);
+        await rig.Click(A.Finished);
+        Assert.Equal(FirmwareStep.Checking, rig.Record!.Step);
+        Assert.Contains(line, rig.View().Lines);
+    }
+
+    [Fact]
     public async Task Uninstaller_that_returns_early_is_not_over()
     {
         var rig = new Rig(SwitchedOff) { Record = Rec(FirmwareStep.Checking, false) };
@@ -561,6 +583,7 @@ public class FirmwareFlowTests
         Assert.Empty(off.View().Lines);
         var gone = new Rig(Absent with { PluginServiceInstalled = true }) { Record = Rec(FirmwareStep.Unknown) };
         Assert.Equal([A.Done], gone.View().Buttons.Select(b => b.Action));
+        Assert.Equal((FirmwareFlowText.OverTitle, FirmwareFlowText.Over), (gone.View().Title, gone.View().Text));
     }
 
     // ---- Logitech's installer ----
@@ -617,6 +640,62 @@ public class FirmwareFlowTests
         await rig.Run(A.Start);
         Assert.Equal(["install"], rig.Calls);
         Assert.Equal(FirmwareStep.Installing, rig.Record!.Step);
+    }
+
+    [Fact]
+    public async Task An_installer_that_starts_between_the_click_and_the_step_stops_it()
+    {
+        var rig = new Rig(Absent);
+        rig.OnRead = read => { if (read == 2) rig.Facts = rig.Facts with { InstallerRunning = true }; };
+        await rig.Run(A.Start);
+        Assert.Empty(rig.Calls);
+        Assert.Equal(FirmwareStep.Installing, rig.Record!.Step);
+    }
+
+    [Fact]
+    public async Task An_installer_that_appears_during_the_switch_on_keeps_Options_plus_closed()
+    {
+        var rig = new Rig(SwitchedOff);
+        rig.OnCall = _ => rig.Facts = rig.Facts with { InstallerRunning = true };
+        await rig.Run(A.Start);
+        Assert.Equal(["on"], rig.Calls);
+        Assert.Equal(FirmwareStep.Installing, rig.Record!.Step);
+    }
+
+    [Fact]
+    public async Task A_switch_on_that_says_fine_but_did_nothing_is_a_failure()
+    {
+        var rig = new Rig(SwitchedOff);
+        rig.NoEffect.Add("on");
+        await rig.Run(A.Start);
+        Assert.Equal(["on"], rig.Calls);
+        Assert.Equal(FirmwareFlowText.SwitchOnFailed, rig.View().Message);
+        Assert.Equal(FirmwareStep.Installing, rig.Record!.Step);
+    }
+
+    [Fact]
+    public async Task A_stuck_installer_with_nothing_followed_offers_only_the_download()
+    {
+        var rig = new Rig(Absent with { InstallerRunning = true });
+        Assert.Empty(rig.View().Buttons);
+        rig.Now = rig.Now.AddMinutes(15);
+        Assert.Equal([A.DownloadFromLogitech], rig.View().Buttons.Select(b => b.Action));
+        await rig.Run(A.DownloadFromLogitech);
+        Assert.Empty(rig.Calls);
+        Assert.Null(rig.Record);
+    }
+
+    [Fact]
+    public async Task An_install_still_running_when_the_wait_ends_is_not_called_a_failure()
+    {
+        var rig = new Rig(Absent);
+        rig.Results["install"] = new ActionResult(ActionOutcome.Failed);
+        rig.OnCall = _ => rig.Facts = rig.Facts with { InstallerRunning = true };
+        rig.View();
+        await rig.Run(A.Start);
+        Assert.Null(rig.View().Message);
+        rig.Now = rig.Now.AddMinutes(15);
+        Assert.Equal([A.StopFollowing], rig.View().Buttons.Select(b => b.Action));
     }
 
     // ---- install failures, battery ----

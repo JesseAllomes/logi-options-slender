@@ -1106,6 +1106,8 @@ public sealed class TrayApplication : IDisposable
         if (_guard.Paused != _paused)
         {
             _paused = _guard.Paused;
+            _mouseFirmware.LetGo(_paused);
+            _keyboardFirmware.LetGo(_paused);
             _notices.PausedChanged(_paused, atStart: change == GuardChange.HeldAtStart);
             UpdateStatus();
             _status.Changed();

@@ -9,7 +9,9 @@ public static class FirmwareCommands
     public const string InstallerSwitches = "/quiet /analytics No /flow No /sso No /update Yes /dfu Yes /backlight No /logivoice No "
         + "/aipromptbuilder No /device-recommendation No /smartactions No /actions-ring No";
 
-    public const string InstallArguments = "install --id Logitech.OptionsPlus --exact --source winget --silent --accept-package-agreements "
+    private const string WingetId = "Logitech.OptionsPlus";
+
+    public const string InstallArguments = "install --id " + WingetId + " --exact --source winget --silent --accept-package-agreements "
         + "--accept-source-agreements --disable-interactivity --override \"" + InstallerSwitches + "\"";
 
     /// <summary>Run elevated: the updater service to Manual, then started. Exit code 1 when either fails.</summary>
@@ -77,12 +79,13 @@ public static class FirmwareCommands
     public static string MsiRemoveArguments(string productCode) => "/x " + productCode;
 
     /// <summary>
-    /// Logitech's installer or uninstaller at work: the installer by name, or the updater program with its uninstall switch or
-    /// running from outside the Options+ folder (its temporary copy). The service's own updater runs from inside it all the time,
-    /// often unreadable.
+    /// Logitech's installer or uninstaller at work: the installer by name, winget fetching or running it, or the updater program
+    /// with its uninstall switch or running from outside the Options+ folder (its temporary copy). The service's own updater runs
+    /// from inside it all the time, often unreadable.
     /// </summary>
     public static bool IsInstaller(string processName, string? imagePath, string installFolder, string? commandLine = null) =>
         processName.StartsWith("logioptionsplus_installer", StringComparison.OrdinalIgnoreCase)
+        || (processName.Equals("winget", StringComparison.OrdinalIgnoreCase) && commandLine?.Contains(WingetId, StringComparison.OrdinalIgnoreCase) == true)
         || (processName.Equals("logioptionsplus_updater", StringComparison.OrdinalIgnoreCase)
             && (commandLine?.Split(' ').Contains("--uninstall", StringComparer.OrdinalIgnoreCase) == true
                 || (imagePath is not null && !imagePath.StartsWith(installFolder.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase))));

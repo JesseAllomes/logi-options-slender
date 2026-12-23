@@ -106,6 +106,7 @@ public sealed class FirmwareFlow(IOptionsPlusPc pc, IOptionsPlusActions actions,
 
             var result = await Try(actions.InstallAsync, T.Installing);
             facts = await ReadAsync();
+            if (facts.InstallerRunning) return; // only the wait is over: the screen says it still runs
             if (result.Outcome != ActionOutcome.Ok || !facts.Installed)
             {
                 Say(InstallMessage(result, facts), f => !f.Installed);
@@ -157,8 +158,10 @@ public sealed class FirmwareFlow(IOptionsPlusPc pc, IOptionsPlusActions actions,
 
     private async Task FinishedAsync(FirmwareUpdateRecord record, OptionsPlusFacts facts)
     {
-        // StepAt is "the user said finished": only a version read after it is a result.
-        if (Save(record with { Step = FirmwareStep.Checking, StepAt = _clock() }) is null) return;
+        // StepAt is "the user said finished": only a version read after it is a result. When Options+ has ended by itself and the
+        // tray has taken the devices back already, what it read since the update began counts: it reads again only on a new connection.
+        bool takenBack = record.Step == FirmwareStep.Updating && !facts.Running && status() is { PausedForOptionsPlus: false };
+        if (Save(record with { Step = FirmwareStep.Checking, StepAt = takenBack ? record.StepAt : _clock() }) is null) return;
         if (!facts.Installed && !facts.Running) return;
         var result = await Try(actions.SwitchOffAsync, T.SwitchingOff);
         if (result.Outcome == ActionOutcome.Declined) Say(T.Declined, f => !IsOff(f));

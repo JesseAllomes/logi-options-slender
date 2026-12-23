@@ -118,4 +118,25 @@ public class FirmwareCommandsTests
         Assert.Equal(uninstaller, FirmwareCommands.IsInstaller("logioptionsplus_updater", exe, folder, line));
         Assert.Equal(!uninstaller, FirmwareRows.QuitMayEnd("logioptionsplus_updater", exe, folder, line));
     }
+
+    [Fact]
+    public void The_switch_off_looks_for_the_installer_before_it_ends_anything()
+    {
+        string script = OptionsPlusState.SquashScript;
+        int look = script.IndexOf("if ($busy) { exit 1618 }", StringComparison.Ordinal);
+        Assert.InRange(look, 1, script.IndexOf("Stop-Service", StringComparison.Ordinal));
+        Assert.True(look < script.IndexOf("Stop-Process", StringComparison.Ordinal));
+        Assert.Contains("--uninstall", script[..look]);
+        Assert.Contains("logioptionsplus_installer", script[..look]);
+        Assert.Equal(ActionOutcome.Failed, FirmwareCommands.ElevatedResult(1618).Outcome);
+    }
+
+    [Theory]
+    [InlineData("winget", FirmwareCommands.InstallArguments, true)]
+    [InlineData("WinGet", "upgrade --id logitech.optionsplus", true)]
+    [InlineData("winget", "upgrade --all", false)]
+    [InlineData("winget", null, false)]
+    [InlineData("notepad", "Logitech.OptionsPlus", false)]
+    public void A_winget_that_fetches_Options_plus_counts_as_the_installer(string name, string? line, bool installer) =>
+        Assert.Equal(installer, FirmwareCommands.IsInstaller(name, null, @"C:\Program Files\LogiOptionsPlus", line));
 }

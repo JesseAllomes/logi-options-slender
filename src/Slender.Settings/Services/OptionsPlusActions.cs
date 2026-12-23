@@ -18,7 +18,7 @@ internal sealed class OptionsPlusActions : IOptionsPlusActions
     {
         UseShellExecute = false, // normal user: the installer asks for admin itself. No redirected output to break on closing.
         CreateNoWindow = true,
-    }, TimeSpan.FromMinutes(30));
+    }, TimeSpan.FromMinutes(15)); // not longer than FirmwareFlow's way out from an installer that never ends
 
     public Task<ActionResult> SwitchOnAsync() => PowerShellAsync(FirmwareCommands.SwitchOnScript);
 
@@ -46,7 +46,7 @@ internal sealed class OptionsPlusActions : IOptionsPlusActions
             Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), FinalPath);
         return command is not { } c
             ? Task.FromResult(new ActionResult(ActionOutcome.Failed, FirmwareCommands.UninstallerNotFound))
-            : RunAsync(Elevated(c.Exe, c.Arguments, ProcessWindowStyle.Normal), TimeSpan.FromMinutes(20));
+            : RunAsync(Elevated(c.Exe, c.Arguments, ProcessWindowStyle.Normal), TimeSpan.FromMinutes(15));
     }
 
     public Task<ActionResult> RemovePluginServiceAsync()

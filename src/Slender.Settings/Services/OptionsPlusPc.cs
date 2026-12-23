@@ -56,7 +56,7 @@ internal sealed class OptionsPlusPc : IOptionsPlusPc
             using (p)
             {
                 string name = p.ProcessName;
-                found |= name.StartsWith("logioptionsplus_", StringComparison.OrdinalIgnoreCase)
+                found |= (name.StartsWith("logioptionsplus_", StringComparison.OrdinalIgnoreCase) || name.Equals("winget", StringComparison.OrdinalIgnoreCase))
                     && FirmwareCommands.IsInstaller(name, ImagePath(p.Id), folder, CommandLine(p.Id));
             }
         }

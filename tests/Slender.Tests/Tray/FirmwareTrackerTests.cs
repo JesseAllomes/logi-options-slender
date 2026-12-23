@@ -111,6 +111,44 @@ public sealed class FirmwareTrackerTests : IDisposable
     }
 
     [Fact]
+    public async Task Once_let_go_an_earlier_reading_has_no_read_time_until_the_device_is_back_and_read_again()
+    {
+        var start = _now;
+        var t = Create();
+        t.Connected(default);
+        await Settle(t);
+        t.LetGo(true);
+        t.LetGo(true);
+        Assert.Equal(new FirmwareInfo(Old, null, start, null), t.Info);
+        Assert.Equal(2, _changes); // the read and the first let-go
+
+        t.Disconnected();
+        t.LetGo(false);
+        Assert.Null(t.Info!.ReadAt);
+        _now = start.AddMinutes(20);
+        _answer = () => Task.FromResult<string?>(New);
+        t.Connected(default);
+        await Settle(t);
+        Assert.Equal(new FirmwareInfo(New, _now, _now, Old), t.Info);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_read_under_way_while_Slender_lets_go_gives_no_read_time(bool backAlready)
+    {
+        var answer = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _answer = () => answer.Task;
+        var t = Create();
+        t.Connected(default);
+        t.LetGo(true);
+        if (backAlready) t.LetGo(false);
+        answer.SetResult(Old);
+        await Settle(t);
+        Assert.Equal((Old, null), (t.Info!.Version, t.Info.ReadAt));
+    }
+
+    [Fact]
     public async Task At_start_the_history_is_shown_without_a_read_time()
     {
         var since = _now.AddDays(-9);

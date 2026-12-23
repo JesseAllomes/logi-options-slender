@@ -34,9 +34,16 @@ public static class OptionsPlusState
         "LogiPluginService", "LogiPluginServiceExt", "logi_crashpad_handler", "logi_download_assistant",
     ];
 
-    /// <summary>Turns everything off. Run elevated (Windows PowerShell, hidden).</summary>
+    /// <summary>
+    /// Turns everything off. Run elevated (Windows PowerShell, hidden). Does nothing, exit code 1618, while Logitech's installer
+    /// or uninstaller runs: looked at here again, because the admin prompt can stay open for a long time.
+    /// </summary>
     public const string SquashScript = """
         $ErrorActionPreference = 'SilentlyContinue'
+        $busy = Get-CimInstance Win32_Process -Filter "Name LIKE 'logioptionsplus%'" | Where-Object {
+            $_.Name -like 'logioptionsplus_installer*' -or ($_.Name -eq 'logioptionsplus_updater.exe' -and ($_.CommandLine -like '* --uninstall*' -or
+            ($_.ExecutablePath -and $_.ExecutablePath -notlike 'C:\Program Files\LogiOptionsPlus\*'))) }
+        if ($busy) { exit 1618 }
         $svc = 'OptionsPlusUpdaterService'
         Stop-Service $svc -Force; Set-Service $svc -StartupType Disabled
         if (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' -Name 'Logi Download Assistant') {

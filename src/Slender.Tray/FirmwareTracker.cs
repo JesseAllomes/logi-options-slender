@@ -3,7 +3,7 @@ using Slender.Engine.Firmware;
 
 namespace Slender.Tray;
 
-/// <summary>What is published about one device's firmware; ReadAt is null until this run of the tray has read the device.</summary>
+/// <summary>What is published about one device's firmware; ReadAt is null until this run of the tray has read the device, and again once Slender has let go of it.</summary>
 public sealed record FirmwareInfo(string Version, DateTimeOffset? ReadAt, DateTimeOffset? Since, string? Previous);
 
 /// <summary>
@@ -14,8 +14,8 @@ public sealed record FirmwareInfo(string Version, DateTimeOffset? ReadAt, DateTi
 internal sealed class FirmwareTracker(string deviceId, Func<CancellationToken, Task<string?>> read, FirmwareHistoryStore? history,
     Action<Action> post, Action changed, ILog log, Func<DateTimeOffset>? now = null)
 {
-    private bool _connected, _wanted, _reading;
-    private int _connects;
+    private bool _connected, _wanted, _reading, _held;
+    private int _connects, _letGos;
 
     public FirmwareInfo? Info { get; private set; }
 
@@ -47,6 +47,20 @@ internal sealed class FirmwareTracker(string deviceId, Func<CancellationToken, T
 
     public void Disconnected() => _connected = false;
 
+    /// <summary>
+    /// Slender has let go of the device for Options+, or takes it back. What was read before says nothing about what Options+ does
+    /// to the device, so it loses its read time; the version stays. Taking back connects anew, and that reads again.
+    /// </summary>
+    public void LetGo(bool held)
+    {
+        _held = held;
+        if (!held) return;
+        _letGos++;
+        if (Info is not { ReadAt: not null } info) return;
+        Info = info with { ReadAt = null };
+        changed();
+    }
+
     /// <summary>A timer tick: reads again only when this connection has had no answer yet.</summary>
     public void Retry(CancellationToken ct) => Read(ct);
 
@@ -54,7 +68,7 @@ internal sealed class FirmwareTracker(string deviceId, Func<CancellationToken, T
     {
         if (!_connected || !_wanted || _reading) return;
         _reading = true;
-        int connect = _connects;
+        int connect = _connects, letGo = _letGos;
         Running = Task.Run(async () =>
         {
             FirmwareInfo? info = null;
@@ -79,16 +93,16 @@ internal sealed class FirmwareTracker(string deviceId, Func<CancellationToken, T
                 log.Error("firmware version read failed", e);
             }
 
-            post(() => Finished(info, connect, ct));
+            post(() => Finished(info, connect, letGo, ct));
         });
     }
 
-    private void Finished(FirmwareInfo? info, int connect, CancellationToken ct)
+    private void Finished(FirmwareInfo? info, int connect, int letGo, CancellationToken ct)
     {
         _reading = false;
         if (info is not null)
         {
-            Info = info;
+            Info = _held || letGo != _letGos ? info with { ReadAt = null } : info;
             changed();
         }
 

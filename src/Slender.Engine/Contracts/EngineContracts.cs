@@ -609,7 +609,7 @@ public sealed record DeviceState(string Id, string Name, bool Connected, int? Ba
     public int? HapticStrength { get; init; }
     /// <summary>Running firmware, e.g. "RBM 27.03.0019" (0x0003 reads); null when not read yet.</summary>
     public string? Firmware { get; init; }
-    /// <summary>When <see cref="Firmware"/> was last read from the device by this tray run; null when it has not been.</summary>
+    /// <summary>When <see cref="Firmware"/> was last read from the device by this tray run; null when it has not been, and from letting go of the device until it is read again.</summary>
     public DateTimeOffset? FirmwareReadAt { get; init; }
     /// <summary>When Slender first saw this version; an update date only when <see cref="FirmwarePrevious"/> is set.</summary>
     public DateTimeOffset? FirmwareSince { get; init; }
