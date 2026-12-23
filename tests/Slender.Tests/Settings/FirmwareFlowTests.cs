@@ -265,6 +265,17 @@ public class FirmwareFlowTests
         Assert.Empty(rig.Calls);
     }
 
+    [Fact]
+    public async Task Undo_switches_off_an_Options_plus_that_runs_without_its_uninstall_entry()
+    {
+        var rig = new Rig(Open with { Installed = false }) { Record = Rec(FirmwareStep.Updating, false) };
+        Assert.True(rig.View().Undo!.BringsAdminPrompt);
+        await rig.Click(A.Undo);
+        Assert.Equal(["off"], rig.Calls);
+        Assert.False(rig.Facts.Running);
+        Assert.Null(rig.Record);
+    }
+
     // ---- the confirm, and one click at a time ----
 
     [Theory]
@@ -493,8 +504,8 @@ public class FirmwareFlowTests
         var rig = new Rig(SwitchedOff) { Record = Rec(FirmwareStep.Checking) };
         rig.Status = StatusOf(Rec(FirmwareStep.Checking).StepAt, "RBM 27.03.0019", "MPK 10.00.0010");
         var view = rig.View();
-        Assert.Contains("MX Master 4: Move the mouse to read the version.", view.Lines);
-        Assert.Contains("ERGO K860: Press a key to read the version.", view.Lines);
+        Assert.Contains("MX Master 4: Move the mouse to read the version. It can take up to 5 minutes.", view.Lines);
+        Assert.Contains("ERGO K860: Press a key to read the version. It can take up to 10 minutes.", view.Lines);
         Assert.Equal(2, view.Lines.Count);
         Assert.Contains("Slender isn't running. Start it to see the versions.", rig.View(tray: false).Lines);
         Assert.Contains(rig.View(tray: false).Buttons, b => b.Action == A.Keep);
@@ -510,7 +521,7 @@ public class FirmwareFlowTests
 
     [Theory]
     [InlineData(false, "MX Master 4: 27.1.16 to 27.3.19")]
-    [InlineData(true, "MX Master 4: Move the mouse to read the version.")]
+    [InlineData(true, "MX Master 4: Move the mouse to read the version. It can take up to 5 minutes.")]
     public async Task What_the_tray_read_before_the_click_counts_only_when_it_had_taken_the_devices_back(bool paused, string line)
     {
         var rig = new Rig(SwitchedOff with { ServiceDisabled = false }) { Record = Rec(FirmwareStep.Updating) };

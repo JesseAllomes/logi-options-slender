@@ -153,9 +153,21 @@ public sealed class NotifyHapticsTests : IDisposable
 
         Assert.Equal(150, waited);
         Assert.Single(log.Errors);
-        Assert.False(File.Exists(Path.Combine(_dir, SeenAppsStore.FileName) + ".tmp"));
+        Assert.Empty(Directory.GetFiles(_dir, "*.tmp"));
         store.Record("third", t.AddSeconds(2));
         Assert.Equal(3, SeenAppsStore.Read(_dir).Count);
+    }
+
+    [Fact]
+    public void Seen_apps_a_list_that_cannot_be_read_is_not_written_over()
+    {
+        var t = new DateTimeOffset(2026, 10, 20, 0, 0, 0, TimeSpan.Zero);
+        new SeenAppsStore(_dir).Record("first", t);
+        var store = new SeenAppsStore(_dir) { Wait = _ => { } };
+        using (new FileStream(Path.Combine(_dir, SeenAppsStore.FileName), FileMode.Open, FileAccess.Read, FileShare.None))
+            Assert.False(store.Record("second", t));
+        Assert.True(store.Record("third", t));
+        Assert.Equal(["first", "third"], SeenAppsStore.Read(_dir).Select(a => a.Name));
     }
 
     [Fact]

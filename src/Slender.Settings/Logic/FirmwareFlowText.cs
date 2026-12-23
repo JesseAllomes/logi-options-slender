@@ -90,8 +90,8 @@ public static class FirmwareFlowText
         : "Logitech's installer didn't finish. Try again, or download it from Logitech.";
 
     public const string TrayNotRunning = "Slender isn't running. Start it to see the versions.";
-    public const string MoveMouse = "Move the mouse to read the version.";
-    public const string PressKey = "Press a key to read the version.";
+    public const string MoveMouse = "Move the mouse to read the version. It can take up to 5 minutes.";
+    public const string PressKey = "Press a key to read the version. It can take up to 10 minutes.";
     public const string PlugMouse = "Plug the mouse in first.";
     public const string ChargeKeyboard = "Charge the keyboard or put in fresh batteries first.";
 }

@@ -266,4 +266,60 @@ public sealed class JsonConfigStoreTests : IDisposable
             Assert.Equal(changed.LaunchAtLogin, store.Load().LaunchAtLogin);
         Assert.True(waits >= 2);
     }
+
+    [Fact]
+    public void Another_programs_temp_file_is_left_alone()
+    {
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(FilePath + ".tmp", "theirs");
+        Store().Save(SlenderConfig.Default);
+        Assert.Equal("theirs", File.ReadAllText(FilePath + ".tmp"));
+        Assert.Single(Directory.GetFiles(_dir, "*.tmp"));
+    }
+
+    [Fact]
+    public void A_broken_file_that_cannot_be_moved_aside_is_not_written_over()
+    {
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(FilePath, "{ broken");
+        var store = new JsonConfigStore(_dir) { Wait = _ => { } };
+        using (new FileStream(FilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)) store.Load(); // readable, not movable
+        Assert.Throws<IOException>(() => store.Save(SlenderConfig.Default));
+        Assert.Equal("{ broken", File.ReadAllText(FilePath));
+
+        store.Load(); // now it can be moved
+        store.Save(SlenderConfig.Default);
+        Assert.Equal("{ broken", File.ReadAllText(Assert.Single(Directory.GetFiles(_dir, "config.json.bad-*"))));
+    }
+
+    [Fact]
+    public void A_file_that_cannot_be_read_is_never_written_over_with_defaults()
+    {
+        var users = SlenderConfig.Default with { LaunchAtLogin = !SlenderConfig.Default.LaunchAtLogin };
+        Store().Save(users);
+        string old = File.ReadAllText(FilePath);
+        var store = new JsonConfigStore(_dir) { Wait = _ => { } };
+        SlenderConfig fallback;
+        using (new FileStream(FilePath, FileMode.Open, FileAccess.Read, FileShare.None)) fallback = store.Load();
+        Assert.True(store.Unread);
+
+        Assert.Throws<IOException>(() => store.Save(fallback)); // no longer held, but still not known
+        Assert.Equal(old, File.ReadAllText(FilePath));
+
+        Assert.Equal(users.LaunchAtLogin, store.Load().LaunchAtLogin);
+        Assert.False(store.Unread);
+        store.Save(users);
+    }
+
+    [Fact]
+    public void An_unread_file_that_has_gone_may_be_saved_anew()
+    {
+        Store().Save(SlenderConfig.Default);
+        var store = new JsonConfigStore(_dir) { Wait = _ => { } };
+        using (new FileStream(FilePath, FileMode.Open, FileAccess.Read, FileShare.None)) store.Load();
+        File.Delete(FilePath);
+        store.Save(SlenderConfig.Default);
+        Assert.False(store.Unread);
+        Assert.True(File.Exists(FilePath));
+    }
 }

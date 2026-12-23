@@ -5,11 +5,13 @@ namespace Slender.Engine.Config;
 /// <summary>
 /// Watches config.json and reloads it through the store when another process changes it. Writes made by this process
 /// (reported with NoteOwnWrite) and repeated events for unchanged content are ignored. Changed is raised on a thread-pool
-/// thread; marshal as needed. No timer exists while nothing is changing.
+/// thread; marshal as needed. No timer exists while nothing is changing and the file can be read; a file that cannot be read is
+/// looked at again every 2 s.
 /// </summary>
 public sealed class ConfigFileWatcher : IDisposable
 {
     private static readonly TimeSpan Settle = TimeSpan.FromMilliseconds(200);
+    private static readonly TimeSpan Again = TimeSpan.FromSeconds(2);
 
     private readonly JsonConfigStore _store;
     private readonly FileSystemWatcher? _watcher;
@@ -21,7 +23,7 @@ public sealed class ConfigFileWatcher : IDisposable
     public ConfigFileWatcher(JsonConfigStore store)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
-        _lastText = ReadText();
+        _lastText = store.Unread ? null : ReadTextOrNull();
         string dir = Path.GetDirectoryName(store.FilePath)!;
         Directory.CreateDirectory(dir);
         _watcher = new FileSystemWatcher(dir, Path.GetFileName(store.FilePath))
@@ -32,6 +34,10 @@ public sealed class ConfigFileWatcher : IDisposable
         _watcher.Created += OnFsEvent;
         _watcher.Renamed += OnFsEvent;
         _watcher.EnableRaisingEvents = true;
+        if (store.Unread)
+        {
+            Schedule(Again);
+        }
     }
 
     /// <summary>Raised with the freshly loaded config after an external change.</summary>
@@ -40,7 +46,7 @@ public sealed class ConfigFileWatcher : IDisposable
     /// <summary>Call right after this process saved, so the resulting file event is not treated as an external change.</summary>
     public void NoteOwnWrite()
     {
-        string? text = ReadText();
+        string? text = ReadTextOrNull();
         lock (_gate)
         {
             _lastText = text;
@@ -50,19 +56,42 @@ public sealed class ConfigFileWatcher : IDisposable
     /// <summary>Checks the file now (the debounce target). Public so tests need no real file events.</summary>
     public void CheckNow()
     {
-        string? text = ReadText();
+        string? text;
+        try
+        {
+            text = ReadText();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Schedule(Again); // held: letting go of it raises no event
+            return;
+        }
+
         lock (_gate)
         {
             if (_disposed || text is null || text == _lastText)
             {
                 return;
             }
+        }
 
+        ConfigRead read = _store.Read(out SlenderConfig config);
+        if (read == ConfigRead.Unread)
+        {
+            Schedule(Again);
+            return;
+        }
+
+        lock (_gate)
+        {
             _lastText = text;
         }
 
-        SlenderConfig config = _store.Load();
-        Changed?.Invoke(this, config);
+        // Broken or gone: what is running stays. Defaults are never handed on as the user's settings.
+        if (read == ConfigRead.Read)
+        {
+            Changed?.Invoke(this, config);
+        }
     }
 
     public void Dispose()
@@ -82,7 +111,9 @@ public sealed class ConfigFileWatcher : IDisposable
         _watcher?.Dispose();
     }
 
-    private void OnFsEvent(object sender, FileSystemEventArgs e)
+    private void OnFsEvent(object sender, FileSystemEventArgs e) => Schedule(Settle);
+
+    private void Schedule(TimeSpan due)
     {
         lock (_gate)
         {
@@ -109,15 +140,28 @@ public sealed class ConfigFileWatcher : IDisposable
                 {
                     // Half-written or locked; the next event retries.
                 }
-            }, null, Settle, Timeout.InfiniteTimeSpan);
+            }, null, due, Timeout.InfiniteTimeSpan);
         }
     }
 
+    /// <summary>Null when there is no file; throws when it stays held or refused.</summary>
     private string? ReadText()
     {
         try
         {
-            return File.Exists(_store.FilePath) ? File.ReadAllText(_store.FilePath, Encoding.UTF8) : null;
+            return File.Exists(_store.FilePath) ? RetryingFile.Run(() => File.ReadAllText(_store.FilePath, Encoding.UTF8), _store.Wait) : null;
+        }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return null;
+        }
+    }
+
+    private string? ReadTextOrNull()
+    {
+        try
+        {
+            return ReadText();
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {

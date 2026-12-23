@@ -206,7 +206,8 @@ public sealed class FirmwareFlow(IOptionsPlusPc pc, IOptionsPlusActions actions,
     private async Task UndoAsync(FirmwareUpdateRecord record, OptionsPlusFacts facts)
     {
         var undoing = record with { Step = FirmwareStep.Undoing, StepAt = _clock() };
-        if (record.HadOptionsPlus)
+        // Running without its uninstall entry: it cannot be removed, but it must not be left running either.
+        if (record.HadOptionsPlus || (!facts.Installed && facts.Running))
         {
             if (!IsOff(facts) && (Save(undoing) is null || !await SwitchOffAsync())) return;
             await ClearAsync();
@@ -323,7 +324,7 @@ public sealed class FirmwareFlow(IOptionsPlusPc pc, IOptionsPlusActions actions,
         Ending(T.Keep, FirmwareAction.Keep, record, facts, !IsOff(facts));
 
     private static FirmwareButton UndoButton(string label, FirmwareUpdateRecord record, OptionsPlusFacts facts) =>
-        Ending(label, FirmwareAction.Undo, record, facts, record.HadOptionsPlus ? !IsOff(facts) : facts.Installed);
+        Ending(label, FirmwareAction.Undo, record, facts, record.HadOptionsPlus ? !IsOff(facts) : facts.Installed || facts.Running);
 
     private static FirmwareView NotStarted(SlenderStatus? status, OptionsPlusFacts facts) =>
         WithBatteries(Screen(T.StartTitle, facts.Installed ? T.StartInstalled : T.StartAbsent, -1), status) with

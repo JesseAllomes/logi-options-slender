@@ -8,7 +8,8 @@ namespace Slender.Engine.Config;
 
 /// <summary>
 /// config.json under %APPDATA%\Slender. Missing file gives the default config. A corrupt or
-/// unknown-version file is renamed to config.json.bad-&lt;timestamp&gt; and the default is returned.
+/// unknown-version file is renamed to config.json.bad-&lt;timestamp&gt; and the default is returned. A file that cannot be read
+/// stays as it is: see <see cref="Unread"/>.
 /// </summary>
 public sealed class JsonConfigStore : IConfigStore
 {
@@ -34,7 +35,26 @@ public sealed class JsonConfigStore : IConfigStore
     /// <summary>How a pause between two tries is waited out; tests replace it.</summary>
     internal Action<int> Wait { get; init; } = Thread.Sleep;
 
-    public SlenderConfig Load()
+    private volatile bool _unread;
+
+    /// <summary>
+    /// True while config.json is there but could not be read (or, when broken, moved aside) at the last try. What Load gave then are
+    /// only defaults to run on, and <see cref="Save"/> refuses, so they never replace the user's file. ConfigFileWatcher tries again.
+    /// </summary>
+    public bool Unread => _unread;
+
+    public SlenderConfig Load() => Read(out SlenderConfig config) == ConfigRead.Read ? config : SlenderConfig.Default;
+
+    /// <summary>One look at the file; <paramref name="config"/> is the user's only when the answer is Read.</summary>
+    internal ConfigRead Read(out SlenderConfig config)
+    {
+        config = SlenderConfig.Default;
+        ConfigRead result = ReadFile(ref config);
+        _unread = result == ConfigRead.Unread;
+        return result;
+    }
+
+    private ConfigRead ReadFile(ref SlenderConfig config)
     {
         string path = FilePath;
         string text;
@@ -42,35 +62,44 @@ public sealed class JsonConfigStore : IConfigStore
         {
             if (!File.Exists(path))
             {
-                return SlenderConfig.Default;
+                return ConfigRead.Missing;
             }
 
             text = RetryingFile.Run(() => File.ReadAllText(path, Encoding.UTF8), Wait);
         }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return ConfigRead.Missing;
+        }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            // Unreadable (locked, no access): do not move a file we could not inspect.
-            return SlenderConfig.Default;
+            // Locked or no access: do not move a file we could not inspect.
+            return ConfigRead.Unread;
         }
 
         try
         {
-            return Parse(text);
+            config = Parse(text);
+            return ConfigRead.Read;
         }
         catch (Exception e) when (e is JsonException or FormatException or InvalidOperationException or ArgumentException)
         {
-            Quarantine(path);
-            return SlenderConfig.Default;
+            return Quarantine(path) ? ConfigRead.Broken : ConfigRead.Unread;
         }
     }
 
     public void Save(SlenderConfig config)
     {
         ArgumentNullException.ThrowIfNull(config);
+        if (_unread && File.Exists(FilePath))
+        {
+            throw new IOException("config.json could not be read yet, so it is not written over.");
+        }
 
         Directory.CreateDirectory(_directory);
         string json = JsonSerializer.Serialize(ToDto(config), ConfigJsonContext.Default.ConfigDto);
         RetryingFile.Replace(FilePath, temp => File.WriteAllText(temp, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false)), Wait);
+        _unread = false;
     }
 
     /// <summary>Parses the file text. Throws FormatException (or JsonException) on anything unusable.</summary>
@@ -429,16 +458,17 @@ public sealed class JsonConfigStore : IConfigStore
         return id;
     }
 
-    private void Quarantine(string path)
+    private bool Quarantine(string path)
     {
         string backup = path + ".bad-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fff", CultureInfo.InvariantCulture);
         try
         {
-            File.Move(path, backup, overwrite: false);
+            RetryingFile.Run(() => { File.Move(path, backup, overwrite: false); return true; }, Wait);
+            return true;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            // Could not move it aside; the next successful Save replaces it anyway.
+            return File.Exists(path) == false; // still there: Save must not write over the only copy
         }
     }
 
@@ -691,3 +721,6 @@ public sealed class JsonConfigStore : IConfigStore
             Apps = n.Apps.Count == 0 ? null : n.Apps.ToDictionary(kv => kv.Key, kv => FromCue(kv.Value)),
         };
 }
+
+/// <summary>What a look at config.json found. Broken = it was not usable and has been moved aside; Unread = it is there, untouched.</summary>
+internal enum ConfigRead { Read, Missing, Broken, Unread }

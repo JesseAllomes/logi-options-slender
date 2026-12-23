@@ -19,12 +19,14 @@ public sealed class ConfigService : IDisposable
     private DispatcherQueueTimer? _timer;
     private bool _dirty;
     private SlenderConfig? _base; // the config the pending local edit started from
+    private bool _defaults; // config.json could not be read yet: Config are only defaults, and so is the base of any edit
 
     public ConfigService(JsonConfigStore store, DispatcherQueue queue)
     {
         _store = store;
         _queue = queue;
         Config = store.Load();
+        _defaults = store.Unread;
         _watcher = new ConfigFileWatcher(store);
         _watcher.Changed += (_, config) => _queue.TryEnqueue(() => OnExternal(config));
     }
@@ -88,6 +90,7 @@ public sealed class ConfigService : IDisposable
         try
         {
             _store.Save(Config);
+            _defaults = false;
             _watcher.NoteOwnWrite();
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
@@ -99,6 +102,18 @@ public sealed class ConfigService : IDisposable
 
     private void OnExternal(SlenderConfig config)
     {
+        if (_defaults)
+        {
+            // The user's own settings could be read at last; they win over an edit made on top of defaults.
+            _defaults = false;
+            _dirty = false;
+            _base = null;
+            _timer?.Stop();
+            Config = config;
+            Changed?.Invoke();
+            return;
+        }
+
         if (_dirty)
         {
             // An unsaved local edit wins; it is written within 300 ms. Fn lock values it did not touch come from the file (the tray saves

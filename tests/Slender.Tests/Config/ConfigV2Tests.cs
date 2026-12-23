@@ -323,4 +323,52 @@ public sealed class ConfigFileWatcherTests : IDisposable
         Assert.True(result.LaunchAtLogin);
         Assert.Equal(1, raised);
     }
+
+    [Fact]
+    public async Task A_change_that_was_held_is_loaded_later_without_a_new_event()
+    {
+        var store = new JsonConfigStore(_dir) { Wait = _ => { } };
+        store.Save(SlenderConfig.Default);
+        using var watcher = new ConfigFileWatcher(store);
+        var signal = new TaskCompletionSource<SlenderConfig>(TaskCreationOptions.RunContinuationsAsynchronously);
+        new JsonConfigStore(_dir).Save(SlenderConfig.Default with { LaunchAtLogin = true });
+        using (new FileStream(store.FilePath, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            watcher.CheckNow();
+            await Task.Delay(500); // the event of the save itself has come and gone
+        }
+
+        watcher.Changed += (_, c) => signal.TrySetResult(c);
+        Assert.True((await signal.Task.WaitAsync(TimeSpan.FromSeconds(20))).LaunchAtLogin);
+    }
+
+    [Fact]
+    public async Task Settings_that_could_not_be_read_at_start_are_taken_as_soon_as_they_can()
+    {
+        new JsonConfigStore(_dir).Save(SlenderConfig.Default with { LaunchAtLogin = true });
+        var store = new JsonConfigStore(_dir) { Wait = _ => { } };
+        var hold = new FileStream(store.FilePath, FileMode.Open, FileAccess.Read, FileShare.None);
+        Assert.False(store.Load().LaunchAtLogin);
+        using var watcher = new ConfigFileWatcher(store);
+        var signal = new TaskCompletionSource<SlenderConfig>(TaskCreationOptions.RunContinuationsAsynchronously);
+        watcher.Changed += (_, c) => signal.TrySetResult(c);
+        hold.Dispose();
+        Assert.True((await signal.Task.WaitAsync(TimeSpan.FromSeconds(20))).LaunchAtLogin);
+        Assert.False(store.Unread);
+    }
+
+    [Fact]
+    public void A_broken_live_edit_is_put_aside_and_never_handed_on_as_defaults()
+    {
+        var store = new JsonConfigStore(_dir);
+        store.Save(SlenderConfig.Default with { LaunchAtLogin = true });
+        using var watcher = new ConfigFileWatcher(store);
+        int raised = 0;
+        watcher.Changed += (_, _) => raised++;
+        File.WriteAllText(store.FilePath, "{ half");
+        watcher.CheckNow();
+        Assert.Equal(0, raised);
+        Assert.Single(Directory.GetFiles(_dir, "config.json.bad-*"));
+        store.Save(SlenderConfig.Default with { LaunchAtLogin = true }); // the running settings can be written again
+    }
 }

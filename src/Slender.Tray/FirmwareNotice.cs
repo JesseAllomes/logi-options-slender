@@ -8,13 +8,14 @@ namespace Slender.Tray;
 /// </summary>
 internal static class FirmwareNotice
 {
-    /// <summary>Over only when a removal or undo can be seen to have ended; anything in doubt is unfinished.</summary>
-    public static bool IsUnfinished(FirmwareUpdateRecord? record, Func<bool> installed, Func<bool?> running) => record switch
+    /// <summary>
+    /// Over only when a removal or undo can be seen to have ended: Options+ is gone. An undo that keeps it removes the record itself, so
+    /// a record that is still there with Options+ installed is unfinished. Anything in doubt is unfinished.
+    /// </summary>
+    public static bool IsUnfinished(FirmwareUpdateRecord? record, Func<bool> installed) => record switch
     {
         null => false,
-        { Step: FirmwareStep.Removing } => installed(),
-        { Step: FirmwareStep.Undoing, HadOptionsPlus: true } => running() != false,
-        { Step: FirmwareStep.Undoing } => installed(),
+        { Step: FirmwareStep.Removing or FirmwareStep.Undoing } => installed(),
         _ => true,
     };
 

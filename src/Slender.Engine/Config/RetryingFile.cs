@@ -31,7 +31,7 @@ internal static class RetryingFile
     /// </summary>
     public static void Replace(string path, Action<string> write, Action<int>? wait = null)
     {
-        string temp = path + ".tmp";
+        string temp = $"{path}.{Environment.ProcessId}.tmp"; // the tray and Settings can save at the same time
         try
         {
             Run(() =>

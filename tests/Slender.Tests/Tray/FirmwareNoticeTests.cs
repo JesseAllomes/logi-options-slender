@@ -16,25 +16,23 @@ public sealed class FirmwareNoticeTests : IDisposable
         new(step, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, had, new Dictionary<string, string>());
 
     [Theory]
-    [InlineData(FirmwareStep.Removing, true, false, false, true)]
-    [InlineData(FirmwareStep.Removing, false, false, true, true)]
-    [InlineData(FirmwareStep.Removing, false, true, false, false)]
-    [InlineData(FirmwareStep.Undoing, true, true, false, true)]
-    [InlineData(FirmwareStep.Undoing, true, true, true, false)]
-    [InlineData(FirmwareStep.Undoing, true, true, null, false)]
-    [InlineData(FirmwareStep.Undoing, false, false, null, true)]
-    [InlineData(FirmwareStep.Undoing, false, true, false, false)]
-    [InlineData(FirmwareStep.Installing, false, false, false, false)]
-    [InlineData(FirmwareStep.Updating, true, false, false, false)]
-    [InlineData(FirmwareStep.Checking, true, false, false, false)]
-    [InlineData(FirmwareStep.Unknown, true, false, false, false)]
-    public void Over_only_when_the_facts_show_it(FirmwareStep step, bool had, bool installed, bool? running, bool over) =>
-        Assert.Equal(!over, FirmwareNotice.IsUnfinished(Record(step, had), () => installed, () => running));
+    [InlineData(FirmwareStep.Removing, true, false, true)]
+    [InlineData(FirmwareStep.Removing, false, true, false)]
+    [InlineData(FirmwareStep.Undoing, true, true, false)]
+    [InlineData(FirmwareStep.Undoing, true, false, true)]
+    [InlineData(FirmwareStep.Undoing, false, true, false)]
+    [InlineData(FirmwareStep.Undoing, false, false, true)]
+    [InlineData(FirmwareStep.Installing, false, false, false)]
+    [InlineData(FirmwareStep.Updating, true, false, false)]
+    [InlineData(FirmwareStep.Checking, true, false, false)]
+    [InlineData(FirmwareStep.Unknown, true, false, false)]
+    public void Over_only_when_the_facts_show_it(FirmwareStep step, bool had, bool installed, bool over) =>
+        Assert.Equal(!over, FirmwareNotice.IsUnfinished(Record(step, had), () => installed));
 
     [Fact]
     public void No_record_means_no_notice_and_no_look_at_the_pc()
     {
-        Assert.False(FirmwareNotice.IsUnfinished(null, () => throw new InvalidOperationException(), () => throw new InvalidOperationException()));
+        Assert.False(FirmwareNotice.IsUnfinished(null, () => throw new InvalidOperationException()));
     }
 
     [Fact]
@@ -43,7 +41,7 @@ public sealed class FirmwareNoticeTests : IDisposable
         var store = new FirmwareUpdateStore(_dir);
         Assert.True(store.Save(Record(FirmwareStep.Removing, true)));
         byte[] before = File.ReadAllBytes(store.Path);
-        Assert.False(FirmwareNotice.IsUnfinished(store.Load(), () => false, () => false));
+        Assert.False(FirmwareNotice.IsUnfinished(store.Load(), () => false));
         Assert.Equal(before, File.ReadAllBytes(store.Path));
     }
 
@@ -58,7 +56,7 @@ public sealed class FirmwareNoticeTests : IDisposable
         var notices = new StartNotices();
 
         Assert.Equal(GuardChange.Started, guard.Evaluate());
-        Assert.True(FirmwareNotice.IsUnfinished(store.Load(), () => true, () => false));
+        Assert.True(FirmwareNotice.IsUnfinished(store.Load(), () => true));
         notices.CheckEnded(unfinished: true);
         Assert.NotNull(notices.Take(true, () => true));
 

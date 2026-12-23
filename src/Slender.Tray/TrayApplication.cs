@@ -1133,7 +1133,7 @@ public sealed class TrayApplication : IDisposable
             bool unfinished = false;
             try
             {
-                unfinished = FirmwareNotice.IsUnfinished(store.Load(), () => FirmwareNotice.OptionsPlusInstalled(), () => OptionsPlusProbe.IsRunning());
+                unfinished = FirmwareNotice.IsUnfinished(store.Load(), () => FirmwareNotice.OptionsPlusInstalled());
             }
             catch (Exception e)
             {

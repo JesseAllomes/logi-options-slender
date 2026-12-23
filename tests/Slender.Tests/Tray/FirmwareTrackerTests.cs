@@ -78,6 +78,21 @@ public sealed class FirmwareTrackerTests : IDisposable
     }
 
     [Fact]
+    public async Task A_cancelled_read_publishes_nothing_and_can_be_tried_again()
+    {
+        var t = Create();
+        _answer = () => throw new OperationCanceledException();
+        t.Connected(default);
+        await Settle(t);
+        Assert.Null(t.Info);
+        Assert.Equal(0, _changes);
+        _answer = () => Task.FromResult<string?>(Old);
+        t.Retry(default);
+        await Settle(t);
+        Assert.Equal(Old, t.Info!.Version);
+    }
+
+    [Fact]
     public async Task No_retry_while_disconnected()
     {
         var t = Create();

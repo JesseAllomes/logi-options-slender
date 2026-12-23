@@ -195,6 +195,18 @@ public sealed class SyncManifestTests : IDisposable
     }
 
     [Fact]
+    public void A_held_settings_file_is_not_taken_for_a_missing_one()
+    {
+        Directory.CreateDirectory(_dir);
+        string path = Path.Combine(_dir, "config.json");
+        var file = new FileConfigFile(path);
+        Assert.Null(file.Read());
+        File.WriteAllText(path, "{}");
+        using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None)) Assert.Throws<IOException>(() => file.Read());
+        Assert.Equal(2, file.Read()!.Length);
+    }
+
+    [Fact]
     public async Task Manifest_save_retries_while_the_file_is_briefly_locked()
     {
         string dir = Path.Combine(Path.GetTempPath(), "slender-sync-test-" + Guid.NewGuid().ToString("N"));

@@ -18,6 +18,7 @@ public sealed class FirmwareUpdateStore(string stateDirectory, ILog? log = null)
     public const string FileName = "firmware-update.json";
 
     public string Path => System.IO.Path.Combine(stateDirectory, FileName);
+    private volatile bool _refused; // the last Load could not open the file: what it gave must not be saved over it
 
     /// <summary>
     /// Null only when there is no file. A file that cannot be opened or understood means an update may be under way with nothing
@@ -29,6 +30,7 @@ public sealed class FirmwareUpdateStore(string stateDirectory, ILog? log = null)
         try
         {
             string text = RetryingFile.Run(() => File.ReadAllText(Path));
+            _refused = false;
             FirmwareUpdateDto? dto = JsonSerializer.Deserialize(text, FirmwareJsonContext.Default.FirmwareUpdateDto);
             if (dto is { Step: { } step, StartedAt: { } started, StepAt: { } at, HadOptionsPlus: { } had, Before: { } before }
                 && Enum.IsDefined(step) && step != FirmwareStep.Unknown && before.Values.All(v => v is not null))
@@ -40,10 +42,12 @@ public sealed class FirmwareUpdateStore(string stateDirectory, ILog? log = null)
         }
         catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
         {
+            _refused = false;
             return null;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
         {
+            _refused = e is not JsonException;
             log?.Error("firmware update record unreadable", e);
         }
 
@@ -56,6 +60,12 @@ public sealed class FirmwareUpdateStore(string stateDirectory, ILog? log = null)
     {
         try
         {
+            if (_refused && File.Exists(Path))
+            {
+                log?.Error("firmware update record not saved: the old one could not be read");
+                return false;
+            }
+
             var dto = new FirmwareUpdateDto(r.Step, r.StartedAt, r.StepAt, r.HadOptionsPlus,
                 r.Before.ToDictionary(kv => kv.Key, kv => (string?)kv.Value));
             string json = JsonSerializer.Serialize(dto, FirmwareJsonContext.Default.FirmwareUpdateDto);

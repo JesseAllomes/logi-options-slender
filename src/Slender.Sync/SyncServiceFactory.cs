@@ -12,13 +12,14 @@ public sealed class FileConfigFile : IConfigFile
         _path = path;
     }
 
+    /// <summary>Null only when there is no file. A held or refused one throws, so a sync ends there instead of taking this PC for a new one.</summary>
     public byte[]? Read()
     {
         try
         {
             return File.Exists(_path) ? File.ReadAllBytes(_path) : null;
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
         {
             return null;
         }

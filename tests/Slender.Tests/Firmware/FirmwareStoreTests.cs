@@ -56,6 +56,8 @@ public sealed class FirmwareStoreTests : IDisposable
     [InlineData("RBM 27.03.0019 extra")]
     [InlineData("RBM 27.03.0019\n")]
     [InlineData("RBM \u0662\u0667.03.0019")]
+    [InlineData("ABCD 27.03.0019")]
+    [InlineData("R-M 27.03.0019")]
     public void Friendly_leaves_anything_unexpected_alone(string? raw) =>
         Assert.Equal(raw, FirmwareText.Friendly(raw));
 
@@ -100,6 +102,16 @@ public sealed class FirmwareStoreTests : IDisposable
         Assert.Null(store.Find("mx-master-4"));
         store.Record("mx-master-4", "RBM 27.01.0016", T);
         Assert.NotNull(new FirmwareHistoryStore(_dir).Find("mx-master-4"));
+    }
+
+    [Fact]
+    public void A_history_line_with_an_impossible_time_or_an_empty_field_is_skipped()
+    {
+        Write(HistoryPath, $"mx-master-4\tRBM 27.01.0016\t{long.MaxValue}\t\n\tRBM 27.01.0016\t5\t\nergo-k860\t\t5\t\n");
+        var store = new FirmwareHistoryStore(_dir);
+        Assert.Null(store.Find("mx-master-4"));
+        Assert.Null(store.Find(""));
+        Assert.Null(store.Find("ergo-k860"));
     }
 
     [Fact]
@@ -156,6 +168,7 @@ public sealed class FirmwareStoreTests : IDisposable
     {
         var store = new FirmwareUpdateStore(_dir);
         Assert.Null(store.Load()); // no folder
+        Assert.True(store.Clear());
         Directory.CreateDirectory(_dir);
         Assert.Null(store.Load()); // no file
         Assert.True(store.Clear());
@@ -168,7 +181,7 @@ public sealed class FirmwareStoreTests : IDisposable
         Assert.Equal(T.AddMinutes(2), r.StepAt);
         Assert.False(r.HadOptionsPlus);
         Assert.Equal("RBM 27.01.0016", r.Before["mx-master-4"]);
-        Assert.False(File.Exists(UpdatePath + ".tmp"));
+        Assert.Empty(Directory.GetFiles(_dir, "*.tmp"));
 
         Assert.True(store.Clear());
         Assert.Null(store.Load());
@@ -214,6 +227,18 @@ public sealed class FirmwareStoreTests : IDisposable
     }
 
     [Fact]
+    public void The_stand_in_for_a_held_record_is_never_saved_over_it()
+    {
+        var store = new FirmwareUpdateStore(_dir);
+        store.Save(Sample());
+        FirmwareUpdateRecord standIn;
+        using (new FileStream(UpdatePath, FileMode.Open, FileAccess.Read, FileShare.None)) standIn = store.Load()!;
+        Assert.False(store.Save(standIn with { Step = FirmwareStep.Checking }));
+        Assert.Equal(Sample().Before["mx-master-4"], store.Load()!.Before["mx-master-4"]);
+        Assert.True(store.Save(Sample(FirmwareStep.Checking)));
+    }
+
+    [Fact]
     public void Update_record_save_reports_failure_and_leaves_the_old_file()
     {
         Assert.False(new FirmwareUpdateStore(Unwritable()).Save(Sample()));
@@ -228,7 +253,7 @@ public sealed class FirmwareStoreTests : IDisposable
         }
 
         Assert.Equal(old, File.ReadAllText(UpdatePath));
-        Assert.False(File.Exists(UpdatePath + ".tmp"));
+        Assert.Empty(Directory.GetFiles(_dir, "*.tmp"));
     }
 
     // ---- status.json ----
