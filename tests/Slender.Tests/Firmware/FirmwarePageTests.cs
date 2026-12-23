@@ -2,6 +2,7 @@ using System.Net;
 using Slender.Engine;
 using Slender.Engine.Firmware;
 using Slender.Settings.Logic;
+using Slender.Tests.Engine;
 
 namespace Slender.Tests.Firmware;
 
@@ -105,9 +106,18 @@ public sealed class FirmwarePageTests : IDisposable
         private readonly Queue<Action> _posted = new();
         public readonly CancellationTokenSource Exit = new();
 
-        public Rig(string dir) => Look = new FirmwarePageLook(new FirmwarePageStore(dir), () => Client,
+        public Action? OnRandom;
+
+        public Rig(string dir, ILog? log = null) => Look = new FirmwarePageLook(new FirmwarePageStore(dir), () => Client,
             a => { lock (_posted) _posted.Enqueue(a); }, () => { }, Told.Add, () => On, () => { Asked++; return Eligible; }, () => Installed, () => CanTell,
-            now: () => Now, random: max => max * Random);
+            log: log, now: () => Now, random: max => { OnRandom?.Invoke(); return max * Random; });
+
+        /// <summary>One tick and its work off the UI thread; what that posts is left waiting.</summary>
+        public void TickWithoutPosts()
+        {
+            Look.Tick(Exit.Token);
+            Assert.True(Look.Running.Wait(TimeSpan.FromSeconds(10)));
+        }
 
         /// <summary>One timer tick, and everything it starts.</summary>
         public void Tick()
@@ -696,5 +706,54 @@ public sealed class FirmwarePageTests : IDisposable
         Assert.Null(handler.DefaultProxyCredentials);
         Assert.False(handler.PreAuthenticate);
         Assert.Null(handler.ActivityHeadersPropagator); // no trace header
+    }
+
+    // ---- unlikely branches ----
+
+    // Each would read as a release if the unclosed part were taken as text.
+    [Theory]
+    [InlineData("Version 27.4.1 < Released on: May 1, 2026")]
+    [InlineData("Version 27.4.1 <script> Released on: May 1, 2026")]
+    [InlineData("Version 27.4.1 <style> Released on: May 1, 2026")]
+    public void Nothing_after_an_unclosed_tag_is_read(string html) => Assert.Null(FirmwarePage.Parse(html));
+
+    [Fact]
+    public void Text_inside_a_style_does_not_count() =>
+        Assert.Equal("27.4.1", FirmwarePage.Parse("<style>Version 9.9.9 Released on: May 2, 2026</style>" + Page())?.Version);
+
+    [Fact]
+    public void An_unexpected_failure_is_logged_and_a_later_tick_looks_again()
+    {
+        var log = new ListLog();
+        var rig = new Rig(_dir, log) { OnRandom = () => throw new InvalidOperationException("boom") };
+        rig.Tick();
+        Assert.Equal("firmware page look failed", Assert.Single(log.Errors));
+
+        rig.OnRandom = null;
+        rig.Tick();
+        Assert.Equal(T.AddMinutes(30), Saved().NextDue);
+    }
+
+    [Fact]
+    public void A_tick_after_exit_starts_nothing()
+    {
+        var rig = new Rig(_dir);
+        rig.Exit.Cancel();
+        rig.Tick();
+        Assert.Equal(0, rig.Asked);
+        Assert.Same(Task.CompletedTask, rig.Look.Running);
+    }
+
+    [Fact]
+    public void Switched_off_before_the_balloon_is_shown_means_no_balloon()
+    {
+        Seed(new FirmwarePageRecord(T.AddDays(3), T, "27.4.1", new DateOnly(2026, 11, 3), null, null));
+        var rig = new Rig(_dir);
+        rig.Tick(); // reads the record
+        rig.TickWithoutPosts();
+        Assert.Equal("27.4.1", Saved().Told); // marked, the balloon still only posted
+        rig.On = false;
+        rig.Settle();
+        Assert.Empty(rig.Told);
     }
 }

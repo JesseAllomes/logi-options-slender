@@ -8,6 +8,9 @@ import vm from 'node:vm';
 const { hasRinger } = createRequire(import.meta.url)('../main.js');
 const source = (name) => readFileSync(new URL('../' + name, import.meta.url), 'utf8');
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+// Nothing of ours may end up as an error in the page, a promise nobody caught included.
+const unhandled = [];
+process.on('unhandledRejection', (e) => unhandled.push(e));
 
 const RINGER = (0x0B << 16) | 0x9E;
 const device = (usage) => ({ collections: [{ usagePage: 0x0B, children: [], outputReports: [{ reportId: 3, items: [{ usages: [usage], reportSize: 1, reportCount: 1 }] }] }] });
@@ -70,6 +73,28 @@ assert.deepEqual(await page({ hid: { getDevices: () => { throw new Error('blocke
   send({ event: 'from-a-newer-page' });
   assert.deepEqual(native, [{ host: 'com.slender.ringer', event: 'here', version: '1.2.0', headset: false }]);
 }
+
+// relay.js under a tab whose extension was reloaded: sendMessage throws at once, and "here" stays quiet about it.
+{
+  let listener, tries = 0;
+  const window = { addEventListener: (_, f) => { listener = f; } };
+  const chrome = { runtime: { getManifest: () => ({ version: '1.2.0' }), sendMessage: () => { tries++; throw new Error('Extension context invalidated'); } } };
+  vm.runInNewContext(source('relay.js'), { window, chrome, setInterval: () => assert.fail('no timer'), clearInterval() {} });
+  assert.doesNotThrow(() => listener({ source: window, data: { type: 'slender-3cx-ringer', event: 'here', headset: true } }));
+  await settle();
+  assert.equal(tries, 1);
+}
+
+// main.js where window.postMessage throws: nothing reaches the page.
+{
+  let tries = 0;
+  const window = { location: { origin: 'https://pbx.example.com' }, postMessage: () => { tries++; throw new Error('refused'); }, addEventListener() {} };
+  vm.runInNewContext(source('main.js'), { window, navigator: {} });
+  await settle();
+  assert.equal(tries, 1);
+}
+await settle();
+assert.deepEqual(unhandled, []);
 
 assert.equal(JSON.parse(source('manifest.json')).version, '1.2.0');
 

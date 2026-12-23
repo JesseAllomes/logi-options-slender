@@ -375,4 +375,36 @@ public class RingerInstallerTests
         r.Files.Texts[SourceExt + @"\manifest.json"] = "not json";
         Assert.Null(r.Installer.ShippedExtensionVersion());
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_replace_that_cannot_move_keeps_the_old_file_and_leaves_no_new_one(bool fromText)
+    {
+        string dir = Directory.CreateTempSubdirectory("slender-ringer-").FullName;
+        try
+        {
+            string source = Path.Combine(dir, "source.txt"), target = Path.Combine(dir, "target.txt");
+            File.WriteAllText(source, "new");
+            File.WriteAllText(target, "old");
+            var files = new FileSystemRingerFiles();
+            Exception? error;
+            using (new FileStream(target, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                error = Record.Exception(() =>
+                {
+                    if (fromText) files.ReplaceTextAtomically(target, "new");
+                    else files.ReplaceAtomically(source, target);
+                });
+            }
+
+            Assert.True(error is IOException or UnauthorizedAccessException);
+            Assert.Equal("old", File.ReadAllText(target));
+            Assert.False(File.Exists(target + ".new"));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
 }

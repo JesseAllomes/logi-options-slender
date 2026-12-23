@@ -690,4 +690,115 @@ public sealed class JsonConfigStoreTests : IDisposable
         Assert.False(store.Unread);
         Assert.True(File.Exists(FilePath));
     }
+
+    [Fact]
+    public void A_file_made_while_the_copy_is_being_moved_in_is_kept_and_read()
+    {
+        Quick().Save(Users);
+        File.WriteAllText(FilePath, "{ half");
+        string theirs = Theirs();
+        // The store's own temp file, held so it can be written but not moved: the move is tried again, and Wait gives the moment.
+        string temp = $"{FilePath}.{Environment.ProcessId}.restore.tmp";
+        File.WriteAllText(temp, "");
+        using var held = new FileStream(temp, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        var store = new JsonConfigStore(_dir)
+        {
+            Wait = _ =>
+            {
+                if (File.Exists(FilePath) || Bad.Length == 0) return;
+                held.Dispose();
+                File.WriteAllText(FilePath, theirs);
+            },
+        };
+
+        SlenderConfig loaded = store.Load();
+
+        Assert.Equal(theirs, File.ReadAllText(FilePath));
+        Assert.Equal(SlenderConfig.Default.LaunchAtLogin, loaded.LaunchAtLogin);
+        Assert.False(store.Unread);
+        Assert.Equal(new ConfigNotice(PutBack: true, Newer: false), store.TakeNotice());
+        Assert.False(File.Exists(temp));
+    }
+
+    [Theory]
+    [InlineData("config.restore.lock")]
+    [InlineData("config.json.4242.restore.tmp")]
+    public void A_restore_that_cannot_be_finished_is_logged_and_finished_at_a_later_start(string heldName)
+    {
+        Quick().Save(Users);
+        string good = File.ReadAllText(FilePath);
+        File.WriteAllText(FilePath + ".bad-1", "{ half");
+        File.Move(FilePath, FilePath + ".4242.restore.tmp");
+        var logged = new List<string>();
+        var store = new JsonConfigStore(_dir) { Wait = _ => { }, Log = (m, _) => logged.Add(m) };
+
+        using (new FileStream(Path.Combine(_dir, heldName), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None)) store.Load();
+
+        Assert.Equal("config.json: the last good copy could not be put back", Assert.Single(logged));
+        Assert.Null(store.TakeNotice());
+        Assert.False(File.Exists(FilePath));
+        Assert.Equal(good, File.ReadAllText(FilePath + ".4242.restore.tmp"));
+
+        Assert.Equal(Users.LaunchAtLogin, Quick().Load().LaunchAtLogin);
+        Assert.Equal(good, File.ReadAllText(FilePath));
+    }
+
+    [Fact]
+    public void A_file_that_is_different_at_every_look_is_left_unread()
+    {
+        string theirs = Theirs();
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(FilePath + ".4242.restore.tmp", "{ half");
+        string lockPath = Path.Combine(_dir, "config.restore.lock");
+        FileStream Hold(string path) => new(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        FileStream? restoring = Hold(lockPath), writing = null;
+        int looks = 0;
+        // Another program in turns: finishing its restore (the file appears, held), then taking the file away again.
+        var store = new JsonConfigStore(_dir)
+        {
+            Wait = _ =>
+            {
+                if (restoring is not null)
+                {
+                    restoring.Dispose();
+                    restoring = null;
+                    File.WriteAllText(FilePath, theirs);
+                    writing = Hold(FilePath);
+                    looks++;
+                }
+                else if (writing is not null)
+                {
+                    writing.Dispose();
+                    writing = null;
+                    File.Delete(FilePath);
+                    restoring = Hold(lockPath);
+                }
+            },
+        };
+
+        try
+        {
+            store.Load();
+        }
+        finally
+        {
+            restoring?.Dispose();
+            writing?.Dispose();
+        }
+
+        Assert.Equal(3, looks);
+        Assert.True(store.Unread);
+        Assert.Equal(theirs, File.ReadAllText(FilePath));
+        Assert.Empty(Bad);
+        Assert.False(File.Exists(Mark));
+        Assert.False(File.Exists(Copy));
+    }
+
+    /// <summary>Settings another program writes: not the ones the last good copy holds.</summary>
+    private string Theirs()
+    {
+        var other = new JsonConfigStore(Path.Combine(_dir, "theirs"));
+        other.Save(SlenderConfig.Default);
+        return File.ReadAllText(other.FilePath);
+    }
 }
