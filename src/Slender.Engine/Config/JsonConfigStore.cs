@@ -38,20 +38,34 @@ public sealed class JsonConfigStore : IConfigStore
     private volatile bool _unread;
 
     /// <summary>
-    /// True while config.json is there but could not be read (or, when broken, moved aside) at the last try. What Load gave then are
-    /// only defaults to run on, and <see cref="Save"/> refuses, so they never replace the user's file. ConfigFileWatcher tries again.
+    /// True from the moment config.json is there but cannot be read (or, when broken, moved aside) until the program runs on what the
+    /// file says: <see cref="Adopted"/>. What Load gave then are only defaults to run on, and <see cref="Save"/> refuses, so they never
+    /// replace the user's file. ConfigFileWatcher tries again. Reading the file well is not enough: the defaults may still be in use.
     /// </summary>
     public bool Unread => _unread;
 
-    public SlenderConfig Load() => Read(out SlenderConfig config) == ConfigRead.Read ? config : SlenderConfig.Default;
+    /// <summary>For the start of a program, which then runs on the answer. To look at the file later use <see cref="Peek"/>.</summary>
+    public SlenderConfig Load()
+    {
+        ConfigRead result = Read(out SlenderConfig config);
+        _unread = result == ConfigRead.Unread;
+        return config;
+    }
 
-    /// <summary>One look at the file; <paramref name="config"/> is the user's only when the answer is Read.</summary>
+    /// <summary>The newest saved settings, or null when they cannot be had now. Changes nothing about what may be saved.</summary>
+    public SlenderConfig? Peek() => Read(out SlenderConfig config) == ConfigRead.Read ? config : null;
+
+    /// <summary>The program now runs on what the file says, so it may save again.</summary>
+    internal void Adopted() => _unread = false;
+
+    /// <summary>The file changed into something that cannot be read or moved aside: not to be written over.</summary>
+    internal void Hold() => _unread = true;
+
+    /// <summary>One look at the file; <paramref name="config"/> is the user's only when the answer is Read, otherwise the defaults.</summary>
     internal ConfigRead Read(out SlenderConfig config)
     {
         config = SlenderConfig.Default;
-        ConfigRead result = ReadFile(ref config);
-        _unread = result == ConfigRead.Unread;
-        return result;
+        return ReadFile(ref config);
     }
 
     private ConfigRead ReadFile(ref SlenderConfig config)

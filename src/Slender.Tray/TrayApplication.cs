@@ -80,7 +80,7 @@ public sealed class TrayApplication : IDisposable
     private bool _readyBalloonShown;
     private readonly LockKeyIndicatorState _lockKeys = new();
 
-    public unsafe TrayApplication(IConfigStore store, ILogiMouse? mouse, StartupRegistration? startup = null, IForegroundApp? foreground = null, ILog? log = null, ILogiKeyboard? keyboard = null, OptionsPlusGuard? guard = null, MemoryWatchdog? watchdog = null, string? statusPath = null)
+    public unsafe TrayApplication(IConfigStore store, ILogiMouse? mouse, StartupRegistration? startup = null, IForegroundApp? foreground = null, ILog? log = null, ILogiKeyboard? keyboard = null, OptionsPlusGuard? guard = null, MemoryWatchdog? watchdog = null, string? statusPath = null, SlenderConfig? config = null)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _mouse = mouse;
@@ -109,7 +109,7 @@ public sealed class TrayApplication : IDisposable
             path: statusPath,
             log: log);
         _startup = startup ?? StartupRegistration.ForCurrentProcess();
-        _config = store.Load();
+        _config = config ?? store.Load(); // one load for the whole tray: the engines and this must start on the same settings
 
         s_current = this;
         fixed (char* tb = "TaskbarCreated")
@@ -892,6 +892,7 @@ public sealed class TrayApplication : IDisposable
     /// <summary>config.json was changed by another process (the settings app): reload and apply it.</summary>
     private void OnConfigFileChanged(object? sender, SlenderConfig config) => Post(() =>
     {
+        _watcher?.Taken();
         _config = config;
         RefreshBadge();
         SyncLockKeyPolling();

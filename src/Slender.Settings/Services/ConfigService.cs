@@ -102,6 +102,7 @@ public sealed class ConfigService : IDisposable
 
     private void OnExternal(SlenderConfig config)
     {
+        _watcher.Taken(); // on this thread, so no save can fall between this and the lines below
         if (_defaults)
         {
             // The user's own settings could be read at last; they win over an edit made on top of defaults.

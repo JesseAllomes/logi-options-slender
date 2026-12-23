@@ -276,6 +276,20 @@ public class FirmwareFlowTests
         Assert.Null(rig.Record);
     }
 
+    [Fact]
+    public async Task That_undo_can_be_tried_again_when_it_was_declined()
+    {
+        var rig = new Rig(Open with { Installed = false }) { Record = Rec(FirmwareStep.Updating, false) };
+        rig.Results["off"] = new ActionResult(ActionOutcome.Declined);
+        await rig.Click(A.Undo);
+        Assert.Equal(FirmwareStep.Undoing, rig.Record!.Step);
+        Assert.DoesNotContain(rig.View().Buttons, b => b.Action == A.Done);
+        rig.Results.Remove("off");
+        await rig.Click(A.Undo);
+        Assert.False(rig.Facts.Running);
+        Assert.Null(rig.Record);
+    }
+
     // ---- the confirm, and one click at a time ----
 
     [Theory]

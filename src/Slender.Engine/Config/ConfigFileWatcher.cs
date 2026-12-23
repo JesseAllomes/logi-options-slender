@@ -18,6 +18,7 @@ public sealed class ConfigFileWatcher : IDisposable
     private readonly object _gate = new();
     private Timer? _timer;
     private string? _lastText;
+    private bool _handedOn; // Changed was raised and the program does not run on it yet
     private bool _disposed;
 
     public ConfigFileWatcher(JsonConfigStore store)
@@ -40,7 +41,7 @@ public sealed class ConfigFileWatcher : IDisposable
         }
     }
 
-    /// <summary>Raised with the freshly loaded config after an external change.</summary>
+    /// <summary>Raised with the freshly loaded config after an external change. Call <see cref="Taken"/> once the program runs on it.</summary>
     public event EventHandler<SlenderConfig>? Changed;
 
     /// <summary>Call right after this process saved, so the resulting file event is not treated as an external change.</summary>
@@ -50,6 +51,16 @@ public sealed class ConfigFileWatcher : IDisposable
         lock (_gate)
         {
             _lastText = text;
+        }
+    }
+
+    /// <summary>The program runs on the config of the last <see cref="Changed"/>: from now on it may save.</summary>
+    public void Taken()
+    {
+        lock (_gate)
+        {
+            _handedOn = false;
+            _store.Adopted();
         }
     }
 
@@ -69,8 +80,18 @@ public sealed class ConfigFileWatcher : IDisposable
 
         lock (_gate)
         {
-            if (_disposed || text is null || text == _lastText)
+            if (_disposed || text is null)
             {
+                return;
+            }
+
+            if (text == _lastText)
+            {
+                if (!_handedOn)
+                {
+                    _store.Adopted(); // the file says again what the program runs on
+                }
+
                 return;
             }
         }
@@ -78,6 +99,7 @@ public sealed class ConfigFileWatcher : IDisposable
         ConfigRead read = _store.Read(out SlenderConfig config);
         if (read == ConfigRead.Unread)
         {
+            _store.Hold();
             Schedule(Again);
             return;
         }
@@ -85,6 +107,7 @@ public sealed class ConfigFileWatcher : IDisposable
         lock (_gate)
         {
             _lastText = text;
+            _handedOn |= read == ConfigRead.Read;
         }
 
         // Broken or gone: what is running stays. Defaults are never handed on as the user's settings.

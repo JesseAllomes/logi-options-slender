@@ -390,8 +390,8 @@ public sealed class FirmwareFlow(IOptionsPlusPc pc, IOptionsPlusActions actions,
 
     private static FirmwareView Undoing(FirmwareUpdateRecord record, OptionsPlusFacts facts)
     {
-        if (!facts.Installed) return Gone(Screen(T.UndoTitle, Removed(facts), facts.PluginServiceInstalled ? 3 : 4), record, facts);
-        return record.HadOptionsPlus
+        if (!facts.Installed && !facts.Running) return Gone(Screen(T.UndoTitle, Removed(facts), facts.PluginServiceInstalled ? 3 : 4), record, facts);
+        return record.HadOptionsPlus || !facts.Installed // running without its uninstall entry can only be switched off
             ? Screen(T.UndoTitle, T.UndoOff, 3) with { Main = UndoButton(T.SwitchOff, record, facts) }
             : Screen(T.UndoTitle, T.UndoRemove, 3) with { Main = UndoButton(T.Remove, record, facts), Second = KeepButton(record, facts) };
     }
