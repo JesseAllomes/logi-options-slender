@@ -131,6 +131,7 @@ public sealed class LowLevelMouseHook : IInputHook
     /// <summary>
     /// Hook thread only. Windows may remove a slow low-level hook without telling us, so the handle proves nothing.
     /// An unreadable cursor (locked screen) says nothing either way.
+    /// A window that runs as administrator looks the same as a drop; putting a healthy hook in again does no harm.
     /// </summary>
     internal void CheckHook()
     {
@@ -144,9 +145,10 @@ public sealed class LowLevelMouseHook : IInputHook
         {
             if (_hook != 0) // out first, so there are never two
             {
+                _pairing.LetGo(ButtonChanged, this); // what a dropped hook left held is let go
                 TakeOut();
                 // Logged while no hook is in: a slow disk then holds up no mouse event.
-                if (!_droppedLogged) _log.Error("the mouse hook heard nothing while the cursor moved: installing it again");
+                if (!_droppedLogged) _log.Error("the mouse hook heard nothing while the cursor moved (Windows dropped it, or a window that runs as administrator was in use): installing it again");
                 _droppedLogged = true;
             }
             Install();

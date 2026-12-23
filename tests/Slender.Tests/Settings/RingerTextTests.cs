@@ -95,6 +95,7 @@ public class RingerTextTests
     [InlineData("1.3.0", "1.3.0", "1.", null)]
     [InlineData("1.3.0", "1.3.0", ".", null)]
     [InlineData("1.3.0", "1.3.0", "999999999999999", null)]
+    [InlineData("1.3.0", "1.3.0", "1.2.3.4.5", null)]
     public void The_extension_line_advises_only_what_would_help(string? shipped, string? installed, string? edge, string? advice)
     {
         var at = new DateTimeOffset(2026, 12, 23, 3, 5, 0, TimeSpan.Zero);

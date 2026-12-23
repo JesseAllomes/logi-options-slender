@@ -104,6 +104,33 @@ public class HookHealthTests
     }
 
     [Fact]
+    public void A_button_held_when_the_hook_was_dropped_is_let_go()
+    {
+        var rig = new Rig();
+        var seen = new List<(HookButton Button, bool Pressed)>();
+        rig.Hook.ButtonChanged += (_, e) =>
+        {
+            if (e.Pressed) e.Handled = true;
+            seen.Add((e.Button, e.Pressed));
+        };
+        var data = Marshal.AllocHGlobal(Marshal.SizeOf<NativeMethods.MSLLHOOKSTRUCT>());
+        try
+        {
+            Marshal.StructureToPtr(new NativeMethods.MSLLHOOKSTRUCT { MouseData = 1u << 16 }, data, false);
+            Assert.Equal((nint)1, rig.Hook.HookProc(0, NativeMethods.WM_XBUTTONDOWN, data)); // swallowed
+            rig.Minute(x: 20);
+            Assert.Equal([(HookButton.Back, true)], seen);
+            rig.Minute(x: 30);
+            Assert.Equal([(HookButton.Back, true), (HookButton.Back, false)], seen);
+            Assert.Equal(1, rig.Live);
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(data);
+        }
+    }
+
+    [Fact]
     public void An_idle_mouse_or_a_called_hook_is_left_alone()
     {
         var rig = new Rig();
