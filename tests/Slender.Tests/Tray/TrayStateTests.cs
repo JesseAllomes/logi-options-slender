@@ -51,6 +51,16 @@ public sealed class TrayStateTests
     }
 
     [Fact]
+    public void The_notice_for_settings_that_cannot_be_opened_yet_fits_a_balloon()
+    {
+        string text = new ConfigNotice(PutBack: false, Newer: false, Waiting: true).Message;
+
+        Assert.InRange(text.Length, 1, 255);
+        Assert.Contains("can't save changes", text);
+        Assert.Contains("nothing was changed", text);
+    }
+
+    [Fact]
     public void Status_includes_keyboard_connection_and_battery()
     {
         var written = new List<SlenderStatus>();
