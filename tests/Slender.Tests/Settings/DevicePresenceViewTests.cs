@@ -21,6 +21,15 @@ public sealed class DevicePresenceViewTests
         Assert.False(DevicePresenceView.Visible(s, Kb));
     }
 
+    [Theory]
+    [InlineData(Mouse)]
+    [InlineData(Kb)]
+    public void Messages_about_the_mouse_or_keyboard_are_only_on_its_own_page(string id)
+    {
+        Assert.Equal(id, DevicePresenceView.MessageDevice(devicePage: true, id));
+        Assert.Null(DevicePresenceView.MessageDevice(devicePage: false, id));
+    }
+
     [Fact]
     public void Headset_is_shown_only_when_a_registry_aware_tray_lists_it()
     {

@@ -69,6 +69,12 @@ public static class DevicePresenceView
         _ => Dimmed(status, id) ? ", not connected" : string.Empty,
     };
 
+    /// <summary>
+    /// The mouse or keyboard whose messages (not connected, battery low) belong on the open page: only its own page has one.
+    /// The window remembers the last one chosen, so every other page would otherwise go on about it.
+    /// </summary>
+    public static string? MessageDevice(bool devicePage, string chosenId) => devicePage ? chosenId : null;
+
     /// <summary>InfoBar title and message when the device needs one; null when it does not (tray down is handled by the caller).</summary>
     public static (string Title, string Message)? InfoBar(SlenderStatus? status, string id, string name, bool mouse)
     {

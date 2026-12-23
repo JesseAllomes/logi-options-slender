@@ -64,14 +64,13 @@ public sealed partial class MainWindow
     private void UpdateInfoBars()
     {
         string deviceName = ControlCatalog.DeviceName(_kind);
-        DeviceState? state = _status.Device(ControlCatalog.DeviceId(_kind));
         bool trayDown = _status.Status is null || !_status.TrayRunning;
 
         _infoTray.IsOpen = trayDown;
         UpdateFirmwareBar();
 
-        string deviceId = ControlCatalog.DeviceId(_kind);
-        var info = trayDown || !DevicePresenceView.Visible(_status.Status, deviceId)
+        string? deviceId = trayDown ? null : DevicePresenceView.MessageDevice(_page == Page.Device, ControlCatalog.DeviceId(_kind));
+        var info = deviceId is null || !DevicePresenceView.Visible(_status.Status, deviceId)
             ? null
             : DevicePresenceView.InfoBar(_status.Status, deviceId, deviceName, _kind == DeviceKind.Mouse);
         _infoDevice.IsOpen = info is not null;
@@ -81,7 +80,8 @@ public sealed partial class MainWindow
             _infoDevice.Message = text.Message;
         }
 
-        bool low = !trayDown && !DevicePresenceView.Dimmed(_status.Status, deviceId) && BatteryGlyphModel.IsLow(state, BatteryGlyphModel.ThresholdFor(deviceId, _config.Config.BatteryAlerts));
+        DeviceState? state = deviceId is null ? null : _status.Device(deviceId);
+        bool low = deviceId is not null && !DevicePresenceView.Dimmed(_status.Status, deviceId) && BatteryGlyphModel.IsLow(state, BatteryGlyphModel.ThresholdFor(deviceId, _config.Config.BatteryAlerts));
         _infoBattery.IsOpen = low;
         if (low && state?.BatteryPercent is { } percent)
         {

@@ -425,6 +425,7 @@ public sealed partial class MainWindow
                     Children = { AppIcon(temp, 24), Ui.Text(app.DisplayName, 13) },
                 },
             };
+            AutomationProperties.SetName(row, app.DisplayName);
             row.PointerEntered += (_, _) => row.Background = Ui.Brush("Paper3HoverBrush");
             row.PointerExited += (_, _) => row.Background = Ui.Brush("RailTransparent");
             row.Click += (_, _) =>
