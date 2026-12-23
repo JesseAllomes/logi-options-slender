@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 
 namespace Slender.Sync;
@@ -10,22 +11,27 @@ namespace Slender.Sync;
 public sealed class SyncService
 {
     public const string ConflictMessage = "Settings were changed on another PC; kept this PC's version.";
+    public const string RemoteNotUsableMessage = "This version of Slender can't use the settings in OneDrive, so nothing was changed. Update Slender on this PC, then sync again.";
+    public const string LocalNotUsableMessage = "This PC's settings file can't be used, so it was not sent to OneDrive.";
 
     private readonly SyncSettings _settings;
     private readonly ISyncAuth? _auth;
     private readonly ISyncGraph? _graph;
     private readonly IConfigFile _file;
     private readonly string _manifestPath;
+    private readonly Func<byte[], bool> _usable;
     private readonly Func<DateTimeOffset> _clock;
     private readonly SemaphoreSlim _gate = new(1, 1);
 
-    public SyncService(SyncSettings settings, ISyncAuth? auth, ISyncGraph? graph, IConfigFile file, string manifestPath, Func<DateTimeOffset>? clock = null)
+    /// <param name="usable">Can this build run on a config.json with these bytes. What it cannot use is never pulled, and never pushed over.</param>
+    public SyncService(SyncSettings settings, ISyncAuth? auth, ISyncGraph? graph, IConfigFile file, string manifestPath, Func<byte[], bool> usable, Func<DateTimeOffset>? clock = null)
     {
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _auth = auth;
         _graph = graph;
         _file = file ?? throw new ArgumentNullException(nameof(file));
         _manifestPath = manifestPath ?? throw new ArgumentNullException(nameof(manifestPath));
+        _usable = usable ?? throw new ArgumentNullException(nameof(usable));
         _clock = clock ?? (() => DateTimeOffset.UtcNow);
     }
 
@@ -152,11 +158,23 @@ public sealed class SyncService
             string? localHash = local is null ? null : SyncManifest.Hash(local);
 
             SyncAction action = SyncDecision.Decide(localHash, remote?.ETag, manifest);
+            if (action != SyncAction.None && remote is not null && IsJsonObject(remote.Content) && !_usable(remote.Content))
+            {
+                // Settings from a newer Slender: pulled, they would be moved aside as broken and this PC's old ones pushed over them.
+                // The manifest stays as it is, so every later pass, after a local edit too, ends here until this build can use them.
+                return new SyncResult(SyncOutcome.Failed, RemoteNotUsableMessage);
+            }
+
             if (action != SyncAction.None && remote is not null && localHash is not null && SyncManifest.Hash(remote.Content) == localHash)
             {
                 // Same content on both sides (second PC with identical settings): adopt the remote eTag, move nothing.
                 Record(manifest, remote.ETag, localHash);
                 return new SyncResult(SyncOutcome.UpToDate, "Settings are in sync.");
+            }
+
+            if (action is SyncAction.Push or SyncAction.Conflict && !_usable(local!))
+            {
+                return new SyncResult(SyncOutcome.Failed, LocalNotUsableMessage);
             }
 
             switch (action)
@@ -218,7 +236,8 @@ public sealed class SyncService
     {
         try
         {
-            using JsonDocument doc = JsonDocument.Parse(content);
+            using var reader = new StreamReader(new MemoryStream(content, writable: false), Encoding.UTF8); // drops a BOM, which the parser refuses
+            using JsonDocument doc = JsonDocument.Parse(reader.ReadToEnd());
             return doc.RootElement.ValueKind == JsonValueKind.Object;
         }
         catch (JsonException)

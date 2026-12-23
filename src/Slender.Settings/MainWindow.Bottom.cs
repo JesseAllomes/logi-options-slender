@@ -40,13 +40,7 @@ public sealed partial class MainWindow
         _infoDevice = new InfoBar { Severity = InfoBarSeverity.Informational, IsClosable = false };
 
         var quit = new Button { Content = "Quit Options+", Style = Ui.Res<Style>("QuietButtonStyle") };
-        quit.Click += async (_, _) =>
-        {
-            quit.IsEnabled = false;
-            await Task.Run(StatusMonitor.QuitOptionsPlus);
-            quit.IsEnabled = true;
-            UpdateInfoBars();
-        };
+        quit.Click += async (_, _) => await QuitOptionsPlusAsync(quit);
         _infoOptions = new InfoBar
         {
             Severity = InfoBarSeverity.Warning,
@@ -58,7 +52,9 @@ public sealed partial class MainWindow
 
         _infoBattery = new InfoBar { Severity = InfoBarSeverity.Warning, IsClosable = false };
 
-        foreach (InfoBar bar in new[] { _infoTray, _infoOptions, _infoDevice, _infoBattery })
+        BuildFirmwareBar();
+
+        foreach (InfoBar bar in new[] { _infoTray, _infoFirmware, _infoOptions, _infoDevice, _infoBattery })
         {
             bar.IsOpen = false;
             InfoHost.Children.Add(bar);
@@ -72,7 +68,7 @@ public sealed partial class MainWindow
         bool trayDown = _status.Status is null || !_status.TrayRunning;
 
         _infoTray.IsOpen = trayDown;
-        _infoOptions.IsOpen = _status.OptionsPlusRunning;
+        UpdateFirmwareBar();
 
         string deviceId = ControlCatalog.DeviceId(_kind);
         var info = trayDown || !DevicePresenceView.Visible(_status.Status, deviceId)

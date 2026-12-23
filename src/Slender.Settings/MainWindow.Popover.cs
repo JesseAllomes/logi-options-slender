@@ -632,8 +632,10 @@ public sealed partial class MainWindow
     {
         var screens = new List<(PxRect, double, bool)>();
         DisplayArea primary = DisplayArea.Primary;
-        foreach (DisplayArea a in DisplayArea.FindAll())
+        IReadOnlyList<DisplayArea> areas = DisplayArea.FindAll();
+        for (int i = 0; i < areas.Count; i++) // by index: this list can throw InvalidCastException when enumerated
         {
+            DisplayArea a = areas[i];
             RectInt32 w = a.WorkArea;
             var centre = new NativeMethods.Point { X = w.X + w.Width / 2, Y = w.Y + w.Height / 2 };
             nint monitor = NativeMethods.MonitorFromPoint(centre, 2);
@@ -654,6 +656,7 @@ public sealed partial class MainWindow
         SystemBackdrop = new MicaBackdrop();
         SetTitleBar(TitleBar);
         ApplyFullChrome();
+        AppWindow.Changed += (_, _) => SyncFirmwareTimer(); // minimised and restored
         AppWindow.MoveAndResize(new RectInt32(to.X, to.Y, to.Width, to.Height));
 
         PopRoot.Visibility = Visibility.Collapsed;
@@ -665,6 +668,8 @@ public sealed partial class MainWindow
         Root.Opacity = 1;
         _popoverActive = false;
         _unfolding = false;
+        DrawFirmware();
+        _ = RefreshFirmwareAsync();
         Activated -= OnPopoverActivated;
         BringToFront();
         FocusSelectedHotspot(keyboard: false);

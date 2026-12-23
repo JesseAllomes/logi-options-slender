@@ -2,6 +2,8 @@
 
 Rule: Options+ and Slender must never both own HID++ diverts. Only one of them runs at a time.
 
+A firmware update needs none of the steps below: use **Update firmware** in Slender's Settings, General. Slender lets go while Options+ runs and takes over again afterwards.
+
 All commands run in PowerShell 7 from the repo root. Both scripts report only unless `-Apply` is given; add `-WhatIf` to preview.
 
 ## A. Interim: repair Excel and trim Options+

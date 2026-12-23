@@ -1,4 +1,5 @@
 using System.Globalization;
+using Slender.Engine.Config;
 
 namespace Slender.Engine;
 
@@ -22,13 +23,19 @@ public sealed class SeenAppsStore(string stateDirectory, ILog? log = null)
 
     public string Path => System.IO.Path.Combine(stateDirectory, FileName);
 
+    /// <summary>The pause between tries at a held file (tests replace it).</summary>
+    internal Action<int> Wait { get; init; } = Thread.Sleep;
+
     /// <summary>Reads the file; every line that is not four fields with a usable name and numbers is skipped.</summary>
-    public static List<SeenApp> Read(string stateDirectory)
+    public static List<SeenApp> Read(string stateDirectory) => ReadOrNull(stateDirectory, null) ?? [];
+
+    /// <summary>Null when the file is there but cannot be read.</summary>
+    private static List<SeenApp>? ReadOrNull(string stateDirectory, Action<int>? wait)
     {
         var result = new List<SeenApp>();
         try
         {
-            foreach (string line in File.ReadLines(System.IO.Path.Combine(stateDirectory, FileName)))
+            foreach (string line in RetryingFile.Run(() => File.ReadAllLines(System.IO.Path.Combine(stateDirectory, FileName)), wait))
             {
                 var f = line.Split('\t');
                 if (f.Length != 4) continue;
@@ -42,7 +49,8 @@ public sealed class SeenAppsStore(string stateDirectory, ILog? log = null)
                 if (result.Count >= Cap) break;
             }
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
 
         return result;
     }
@@ -55,7 +63,17 @@ public sealed class SeenAppsStore(string stateDirectory, ILog? log = null)
         if (name.Length > NotifyHapticSettings.MaxAppNameLength) name = name[..NotifyHapticSettings.MaxAppNameLength];
         lock (_gate)
         {
-            if (!_loaded) { _apps.AddRange(Read(stateDirectory)); _loaded = true; }
+            if (!_loaded)
+            {
+                if (ReadOrNull(stateDirectory, Wait) is not { } known)
+                {
+                    log?.Error("seen apps not readable now; this one is not noted"); // writing would lose the list
+                    return false;
+                }
+
+                _apps.AddRange(known);
+                _loaded = true;
+            }
             int i = _apps.FindIndex(a => string.Equals(a.Name, name, StringComparison.OrdinalIgnoreCase));
             bool isNew = i < 0;
             if (isNew) _apps.Add(new SeenApp(name, at.UtcTicks, at.UtcTicks, 1));
@@ -71,14 +89,15 @@ public sealed class SeenAppsStore(string stateDirectory, ILog? log = null)
         lock (_gate) return _apps.ToArray();
     }
 
+    // A scanner can hold the file for a moment, and a save refused then is lost until the next notification. So it is tried
+    // again; this is the notification listener's thread, so the waits add up to 150 ms at most (RetryingFile).
     private void Save()
     {
         try
         {
             Directory.CreateDirectory(stateDirectory);
-            string temp = Path + ".tmp";
-            File.WriteAllLines(temp, _apps.Select(a => string.Join('\t', a.Name.Replace('\t', ' '), a.FirstTicks, a.LastTicks, a.Count)));
-            File.Move(temp, Path, overwrite: true);
+            RetryingFile.Replace(Path, temp =>
+                File.WriteAllLines(temp, _apps.Select(a => string.Join('\t', a.Name.Replace('\t', ' '), a.FirstTicks, a.LastTicks, a.Count))), Wait);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {

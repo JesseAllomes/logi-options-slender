@@ -12,21 +12,27 @@ namespace Slender.Settings.Services;
 public sealed class ConfigService : IDisposable
 {
     private static readonly TimeSpan SaveDelay = TimeSpan.FromMilliseconds(300);
+    private static readonly TimeSpan SaveRetry = TimeSpan.FromSeconds(2);
 
     private readonly JsonConfigStore _store;
     private readonly DispatcherQueue _queue;
     private readonly ConfigFileWatcher _watcher;
     private DispatcherQueueTimer? _timer;
     private bool _dirty;
+    private bool _saveFailed;
+    private bool _closing;
     private SlenderConfig? _base; // the config the pending local edit started from
+    private bool _defaults; // config.json could not be read yet: Config are only defaults, and so is the base of any edit
 
     public ConfigService(JsonConfigStore store, DispatcherQueue queue)
     {
         _store = store;
         _queue = queue;
         Config = store.Load();
+        _defaults = store.Unread;
         _watcher = new ConfigFileWatcher(store);
         _watcher.Changed += (_, config) => _queue.TryEnqueue(() => OnExternal(config));
+        _watcher.PutAside += (_, _) => _queue.TryEnqueue(SaveAgain);
     }
 
     public SlenderConfig Config { get; private set; }
@@ -49,9 +55,7 @@ public sealed class ConfigService : IDisposable
 
         Config = next;
         _dirty = true;
-        _timer ??= CreateTimer();
-        _timer.Stop();
-        _timer.Start();
+        SaveIn(SaveDelay);
         Changed?.Invoke();
     }
 
@@ -64,6 +68,7 @@ public sealed class ConfigService : IDisposable
 
     public void Dispose()
     {
+        _closing = true;
         Flush();
         _watcher.Dispose();
     }
@@ -71,10 +76,29 @@ public sealed class ConfigService : IDisposable
     private DispatcherQueueTimer CreateTimer()
     {
         DispatcherQueueTimer timer = _queue.CreateTimer();
-        timer.Interval = SaveDelay;
         timer.IsRepeating = false;
         timer.Tick += (_, _) => Save();
         return timer;
+    }
+
+    private void SaveIn(TimeSpan delay)
+    {
+        _timer ??= CreateTimer();
+        _timer.Stop();
+        _timer.Interval = delay;
+        _timer.Start();
+    }
+
+    /// <summary>The file is gone (it was broken and moved aside): write the settings this window runs on.</summary>
+    private void SaveAgain()
+    {
+        if (!_dirty)
+        {
+            _base = Config;
+            _dirty = true;
+        }
+
+        Save();
     }
 
     private void Save()
@@ -88,17 +112,41 @@ public sealed class ConfigService : IDisposable
         try
         {
             _store.Save(Config);
+            _defaults = false;
+            _saveFailed = false;
             _watcher.NoteOwnWrite();
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            CrashLog.Write(e);
-            _dirty = true; // keep trying on the next edit or on close
+            if (!_saveFailed)
+            {
+                CrashLog.Write(e); // once, not at every try
+            }
+
+            _saveFailed = true;
+            _dirty = true;
+            if (!_closing)
+            {
+                SaveIn(SaveRetry);
+            }
         }
     }
 
     private void OnExternal(SlenderConfig config)
     {
+        _watcher.Taken(); // on this thread, so no save can fall between this and the lines below
+        if (_defaults)
+        {
+            // The user's own settings could be read at last; they win over an edit made on top of defaults.
+            _defaults = false;
+            _dirty = false;
+            _base = null;
+            _timer?.Stop();
+            Config = config;
+            Changed?.Invoke();
+            return;
+        }
+
         if (_dirty)
         {
             // An unsaved local edit wins; it is written within 300 ms. Fn lock values it did not touch come from the file (the tray saves

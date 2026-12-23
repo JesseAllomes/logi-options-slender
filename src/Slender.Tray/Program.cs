@@ -74,7 +74,7 @@ static class Program
         AppDomain.CurrentDomain.UnhandledException += (_, e) => log.Error("Unhandled exception", e.ExceptionObject as Exception);
 
         string? configDir = SyncPaths.Override; // SLENDER_CONFIG_DIR: test hook shared with the settings app
-        IConfigStore store = configDir is not null ? new JsonConfigStore(configDir) : new JsonConfigStore();
+        JsonConfigStore store = configDir is not null ? new JsonConfigStore(configDir) : new JsonConfigStore();
         StartupRegistration? startup = configDir is not null
             ? new StartupRegistration(new InMemoryRunKey(), Environment.ProcessPath ?? "Slender.Tray.exe") // a test instance must not touch the real Run key
             : null;
@@ -138,7 +138,7 @@ static class Program
 
         var watchdog = new MemoryWatchdog(MemoryWatchdog.ReadCurrentPrivateBytes, log.Info);
         using var app = new TrayApplication(store, mouse, startup, foreground: foreground, log: log, keyboard: keyboard, guard: guard,
-            watchdog: watchdog, statusPath: Path.Combine(SyncPaths.StateDirectory, "status.json"));
+            watchdog: watchdog, statusPath: Path.Combine(SyncPaths.StateDirectory, "status.json"), config: config);
         mouse.OtherProgramSeen += (_, _) => app.CheckOptionsPlusNow();
         keyboard.OtherProgramSeen += (_, _) => app.CheckOptionsPlusNow();
         // Device registry (m52): Windows pushes HID arrival/removal, each device module runs only while its device is around, and
@@ -212,7 +212,7 @@ static class Program
 
         // Settings sync (OneDrive app folder). Inert until the user has set up sign-in and signed in; never blocks the tray.
         SyncSettings syncSettings = SyncSettings.LoadDefault();
-        using var sync = new BackgroundSync(SyncServiceFactory.Create(), log);
+        using var sync = new BackgroundSync(SyncServiceFactory.Create(JsonConfigStore.CanUse), log);
         _ = sync.StartAsync();
         string? updateSource = VelopackUpdateBackend.ResolveSource(syncSettings.UpdateSource);
         var updateBackend = new VelopackUpdateBackend(updateSource);
@@ -292,7 +292,7 @@ static class Program
         // Settings saves first, but the tray's reload can lag: the device comes from the newest file, the sound and volume from the message.
         app.PreviewRingSound = (sound, volume) => ThreadPool.QueueUserWorkItem(_ =>
         {
-            try { engine.PreviewRingSound(store.Load().Haptics, sound, volume); }
+            try { engine.PreviewRingSound((store.Peek() ?? engine.Config).Haptics, sound, volume); }
             catch (Exception ex) { log.Error("ring sound preview failed", ex); }
         });
         app.ConfigChanged += (_, changed) =>

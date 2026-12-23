@@ -13,6 +13,14 @@ public static class TrayText
     public const string OptionsPlusBalloon = "Logi Options+ is running, so Slender has let go of your mouse and keyboard. "
         + "It takes them back by itself when you close it. If it keeps running, use Squash Options+ in Slender Settings, General.";
 
+    /// <summary>The pause balloon while a firmware update's record exists: Options+ must not be quit or squashed then.</summary>
+    public const string OptionsPlusFirmwareBalloon = "Options+ is open for your firmware update, so Slender has let go of your mouse and keyboard. "
+        + "When the update has finished, go back to Slender Settings.";
+
+    public const string FirmwareUnfinishedTitle = "Firmware update not finished";
+
+    public const string FirmwareUnfinishedBalloon = "A firmware update was not finished. Open Slender Settings, General, to carry on or undo it.";
+
     /// <summary>The log line for one change of the Options+ guard.</summary>
     public static string GuardLog(GuardChange change) => change switch
     {

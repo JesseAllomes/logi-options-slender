@@ -1,6 +1,7 @@
 using Slender.Engine;
 using Slender.Engine.Config;
 using Slender.Settings.Logic;
+using Slender.Tests.Engine;
 
 namespace Slender.Tests.Notify;
 
@@ -101,13 +102,72 @@ public sealed class NotifyHapticsTests : IDisposable
     [Fact]
     public void Seen_apps_are_capped_dropping_the_least_recently_seen()
     {
-        var store = new SeenAppsStore(_dir);
+        var store = new SeenAppsStore(_dir, new ThrowingLog());
         var t = new DateTimeOffset(2026, 10, 20, 0, 0, 0, TimeSpan.Zero);
         for (int i = 0; i < SeenAppsStore.Cap + 5; i++) store.Record("app" + i, t.AddSeconds(i));
         var apps = SeenAppsStore.Read(_dir);
         Assert.Equal(SeenAppsStore.Cap, apps.Count);
         Assert.DoesNotContain(apps, a => a.Name == "app0");
         Assert.Contains(apps, a => a.Name == "app" + (SeenAppsStore.Cap + 4));
+    }
+
+    /// <summary>A refused save fails the test with the real error instead of showing up later as a missing app.</summary>
+    private sealed class ThrowingLog : ILog
+    {
+        public void Info(string message) { }
+        public void Error(string message, Exception? ex = null) => Assert.Fail($"{message}: {ex}");
+    }
+
+    /// <summary>Holds the file the way a scanner does: readable, but nothing may replace it.</summary>
+    private FileStream Hold() =>
+        new(Path.Combine(_dir, SeenAppsStore.FileName), FileMode.Open, FileAccess.Read, FileShare.Read);
+
+    [Fact]
+    public void Seen_apps_a_briefly_held_file_no_longer_loses_the_save()
+    {
+        FileStream? held = null;
+        var store = new SeenAppsStore(_dir, new ThrowingLog()) { Wait = ms => { held?.Dispose(); Thread.Sleep(ms); } }; // let go during the first pause
+        var t = new DateTimeOffset(2026, 10, 20, 0, 0, 0, TimeSpan.Zero);
+        store.Record("first", t);
+        using (held = Hold())
+        {
+            store.Record("second", t.AddSeconds(1));
+        }
+
+        Assert.Equal(2, SeenAppsStore.Read(_dir).Count);
+    }
+
+    [Fact]
+    public void Seen_apps_a_file_that_stays_held_waits_briefly_never_throws_and_is_written_next_time()
+    {
+        var log = new ListLog();
+        int waited = 0;
+        var store = new SeenAppsStore(_dir, log) { Wait = ms => { waited += ms; Thread.Sleep(ms); } };
+        var t = new DateTimeOffset(2026, 10, 20, 0, 0, 0, TimeSpan.Zero);
+        store.Record("first", t);
+        waited = 0;
+        using (Hold())
+        {
+            Assert.True(store.Record("second", t.AddSeconds(1)));
+        }
+
+        Assert.Equal(150, waited);
+        Assert.Single(log.Errors);
+        Assert.Empty(Directory.GetFiles(_dir, "*.tmp"));
+        store.Record("third", t.AddSeconds(2));
+        Assert.Equal(3, SeenAppsStore.Read(_dir).Count);
+    }
+
+    [Fact]
+    public void Seen_apps_a_list_that_cannot_be_read_is_not_written_over()
+    {
+        var t = new DateTimeOffset(2026, 10, 20, 0, 0, 0, TimeSpan.Zero);
+        new SeenAppsStore(_dir).Record("first", t);
+        var store = new SeenAppsStore(_dir) { Wait = _ => { } };
+        using (new FileStream(Path.Combine(_dir, SeenAppsStore.FileName), FileMode.Open, FileAccess.Read, FileShare.None))
+            Assert.False(store.Record("second", t));
+        Assert.True(store.Record("third", t));
+        Assert.Equal(["first", "third"], SeenAppsStore.Read(_dir).Select(a => a.Name));
     }
 
     [Fact]
