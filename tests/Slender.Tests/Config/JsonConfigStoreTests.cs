@@ -961,8 +961,9 @@ public sealed class JsonConfigStoreTests : IDisposable
                 {
                     restoring.Dispose();
                     restoring = null;
-                    File.WriteAllText(FilePath, theirs);
-                    writing = Hold(FilePath);
+                    writing = Hold(FilePath); // written through the stream that holds it, so no other program gets in between
+                    writing.Write(System.Text.Encoding.UTF8.GetBytes(theirs));
+                    writing.Flush();
                     looks++;
                 }
                 else if (writing is not null)
