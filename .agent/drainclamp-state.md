@@ -1,4 +1,4 @@
-<!-- drainclamp-build: state; schema=1; generation=287 -->
+<!-- drainclamp-build: state; schema=1; generation=288 -->
 # DrainClamp state
 
 <!-- DC:ARCH -->
@@ -102,7 +102,7 @@ Weekly firmware look (user 2026-12-23; replaces the line on the firmware release
 | m73 | No saved file is lost, for 1.1.63: the device list, battery history and window choices survive a held file, a damaged settings file goes back to the last good copy, the 3CX page says it is there, an optional weekly look at the MX Master 4 firmware page (off by default), and no local path in the published files | src/Slender.Engine;src/Slender.Tray;src/Slender.Settings;tools/Slender.EdgeRinger;tools/Slender.RingerHost;scripts/Build-Setup.ps1;tests/Slender.Tests | done | m72 |
 | m74 | No channel left open and a lost mouse hook comes back, for 1.1.64: a connect with no answer closes what it opened, a mouse hook Windows dropped is put back within a minute, known devices return after an unreadable start, Reload in Edge is only advised when it helps | src/Slender.Hidpp;src/Slender.Engine;src/Slender.Tray;src/Slender.Settings;tests/Slender.Tests | done | m73 |
 | m75 | Small faults and shaky tests, for 1.1.65: tests that failed on a busy PC no longer do, a mouse hook Windows dropped is back within a minute, unlikely branches get their tests, a tray menu click or Fn+Esc is not lost while newer settings wait | src/Slender.Tray;src/Slender.Engine;src/Slender.Sync;tests/Slender.Tests;tools/Slender.EdgeRinger/extension/test | done | m74 |
-| m76 | Two faults of the screen test, for 1.1.66: a device message shows only on that device's own page, and every button in Settings has a name for screen readers | src/Slender.Settings;tests/Slender.Tests | active | m74 |
+| m76 | Two faults of the screen test, for 1.1.66: a device message shows only on that device's own page, and every button in Settings has a name for screen readers | src/Slender.Settings;tests/Slender.Tests | done | m74 |
 | m14 | sign-in: user creates personal MS app registration, slender.sync.json, live sync test | src/Slender.Sync;docs/sync.md | pending | m13 |
 | m15 | onboard keys UI: contract KeyboardSettings.OnboardKeys + OnboardManaged, "Store on keyboard" in picker (1 modifier max), wire OnboardSync on connect/config change | src/Slender.Engine/Contracts/EngineContracts.cs;src/Slender.Engine/OnboardSync.cs;src/Slender.Settings;src/Slender.Tray | done | m13 |
 | m16 | firmware: tray publishes device firmware versions (0x0003 read, allowlist), "Update firmware..." launches Options+ temporarily; set Options+ service to Manual after switch-over | src/Slender.Hidpp;src/Slender.Tray;src/Slender.Settings | done | m13 |
@@ -169,7 +169,6 @@ Weekly firmware look (user 2026-12-23; replaces the line on the firmware release
 <!-- /DC:VERIFY -->
 
 <!-- DC:LOG -->
-- 2026-12-22T20:59:03+00:00 fe2d57ed m70 merged as PR #2 (627697c, 2026-12-23) and 1.1.61 released from it (v1.1.61, 2026-12-22T20:42Z); the installed tray still runs 1.1.60 with 1.1.61 offered. m72 started on branch m72-firmware-updates
 - 2026-12-22T20:59:04+00:00 69ed578b m72 facts read on the PC: Options+ 3.10.1050079 is installed, its service Stopped and Disabled; the registered uninstaller is logioptionsplus_updater.exe --uninstall --full --shadow with no silent entry; winget Logitech.OptionsPlus installs with /quiet, asks for admin itself, and its unversioned download makes a hash mismatch likely after a Logitech release; Options+ installs the plug-in service from its own depot. The old Update firmware script force-ends Options+ when its window closes, which could hit a running firmware update
 - 2026-12-22T21:02:21+00:00 63d7c912 m72 plan read by the coordinator (2026-12-23, within limits) and approved on the user's words "You have full control over all non destructive decisions"; five additions put in first (an outside updater at step 2, battery warning, reopening mid-install, uninstall path check, one Settings window). Next c1
 - 2026-12-22T21:25:05+00:00 0c38e0d5 m72 c1 (d8b2f6a): engine contract for firmware history, update record and status fields; e16 fixed; 2848 tests pass, build clean. Next c2, the tray part. For its builder: FirmwareHistoryStore calls can wait up to 300 ms, so never on the UI or hook thread; an unreadable update record loads as step Unknown with times of now. dc_verify needs the --record route (steps in plans/m70.md, notes for the lead). Nothing pushed yet: the branch goes up after Gate 6
@@ -189,4 +188,5 @@ Weekly firmware look (user 2026-12-23; replaces the line on the firmware release
 - 2026-12-23T16:49:48+00:00 ba774be3 m75: a settings restore that cannot finish at start never lets defaults replace the settings, a dropped mouse hook is back within a minute, tray clicks wait for newer settings; R33, R35, R36 passed, 3,389 tests
 - 2026-12-23T23:24:24+00:00 dafc5399 m76 opened on branch m76-screen-faults for 1.1.66: the two faults of the screen test; small, no plan needed (coordinator, 24 Dec 2026, 'Read, within limits')
 - 2026-12-23T23:27:43+00:00 aca0bdcd m76 c1 built and committed on m76-screen-faults: messages about the mouse or keyboard (not connected, battery low) only on that device's page; names for the changed-keys cards and the open-apps list; 3,392 tests pass. Next: Gate 6 over every changed file, PR, release 1.1.66
+- 2026-12-23T23:33:34+00:00 53f6dcd5 m76 (1.1.66) closed: a mouse or keyboard message shows only on that device's own page, and every button in Settings has a name for screen readers; review R37 passed over all changed files, 3,392 tests pass; not seen on screen yet
 <!-- /DC:LOG -->
