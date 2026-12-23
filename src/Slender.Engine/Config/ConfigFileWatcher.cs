@@ -24,7 +24,7 @@ public sealed class ConfigFileWatcher : IDisposable
     public ConfigFileWatcher(JsonConfigStore store)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
-        _lastText = store.Unread ? null : ReadTextOrNull();
+        _lastText = store.Known ? store.KnownText : ReadTextOrNull();
         string dir = Path.GetDirectoryName(store.FilePath)!;
         Directory.CreateDirectory(dir);
         _watcher = new FileSystemWatcher(dir, Path.GetFileName(store.FilePath))
@@ -35,14 +35,20 @@ public sealed class ConfigFileWatcher : IDisposable
         _watcher.Created += OnFsEvent;
         _watcher.Renamed += OnFsEvent;
         _watcher.EnableRaisingEvents = true;
-        if (store.Unread)
+        if (store.Known)
         {
-            Schedule(Again);
+            Schedule(store.Unread ? Again : Settle); // one look for a change made since the settings were loaded
         }
     }
 
     /// <summary>Raised with the freshly loaded config after an external change. Call <see cref="Taken"/> once the program runs on it.</summary>
     public event EventHandler<SlenderConfig>? Changed;
+
+    /// <summary>
+    /// Raised when a broken file was moved aside while the program runs on good settings: save those, or the next start finds no file
+    /// and uses defaults. Not raised while the program itself runs on defaults.
+    /// </summary>
+    public event EventHandler? PutAside;
 
     /// <summary>Call right after this process saved, so the resulting file event is not treated as an external change.</summary>
     public void NoteOwnWrite()
@@ -74,7 +80,8 @@ public sealed class ConfigFileWatcher : IDisposable
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            Schedule(Again); // held: letting go of it raises no event
+            _store.Hold(); // what it says now is not known, so it is not written over
+            Schedule(Again); // letting go of it raises no event
             return;
         }
 
@@ -114,6 +121,10 @@ public sealed class ConfigFileWatcher : IDisposable
         if (read == ConfigRead.Read)
         {
             Changed?.Invoke(this, config);
+        }
+        else if (read == ConfigRead.Broken && !_store.OnDefaults)
+        {
+            PutAside?.Invoke(this, EventArgs.Empty);
         }
     }
 

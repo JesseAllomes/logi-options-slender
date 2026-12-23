@@ -212,6 +212,7 @@ public sealed class TrayApplication : IDisposable
         {
             _watcher = new ConfigFileWatcher(json);
             _watcher.Changed += OnConfigFileChanged;
+            _watcher.PutAside += (_, _) => Post(() => ApplyChange(_config));
         }
 
         CheckForUnfinishedFirmwareUpdate(); // before the guard: its notice takes the place of the pause balloon

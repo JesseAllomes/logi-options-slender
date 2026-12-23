@@ -35,43 +35,63 @@ public sealed class JsonConfigStore : IConfigStore
     /// <summary>How a pause between two tries is waited out; tests replace it.</summary>
     internal Action<int> Wait { get; init; } = Thread.Sleep;
 
-    private volatile bool _unread;
+    private volatile bool _onDefaults; // Load could not read the file, and the program runs on what it gave instead
+    private volatile bool _held; // the file changed into something not read yet
+
+    /// <summary>True once this store has loaded or saved; <see cref="KnownText"/> is then the file's text the program runs on, null for none.</summary>
+    internal bool Known { get; private set; }
+
+    internal string? KnownText { get; private set; }
+
+    internal bool OnDefaults => _onDefaults;
 
     /// <summary>
     /// True from the moment config.json is there but cannot be read (or, when broken, moved aside) until the program runs on what the
     /// file says: <see cref="Adopted"/>. What Load gave then are only defaults to run on, and <see cref="Save"/> refuses, so they never
     /// replace the user's file. ConfigFileWatcher tries again. Reading the file well is not enough: the defaults may still be in use.
     /// </summary>
-    public bool Unread => _unread;
+    public bool Unread => _onDefaults || _held;
 
     /// <summary>For the start of a program, which then runs on the answer. To look at the file later use <see cref="Peek"/>.</summary>
     public SlenderConfig Load()
     {
-        ConfigRead result = Read(out SlenderConfig config);
-        _unread = result == ConfigRead.Unread;
+        SlenderConfig config = SlenderConfig.Default;
+        ConfigRead result = ReadFile(ref config, out string? text, putAside: true);
+        _onDefaults = result == ConfigRead.Unread;
+        _held = false;
+        KnownText = result == ConfigRead.Read ? text : null;
+        Known = true;
         return config;
     }
 
-    /// <summary>The newest saved settings, or null when they cannot be had now. Changes nothing about what may be saved.</summary>
-    public SlenderConfig? Peek() => Read(out SlenderConfig config) == ConfigRead.Read ? config : null;
+    /// <summary>The newest saved settings, or null when they cannot be had now. Moves nothing and changes nothing about what may be saved.</summary>
+    public SlenderConfig? Peek()
+    {
+        SlenderConfig config = SlenderConfig.Default;
+        return ReadFile(ref config, out _, putAside: false) == ConfigRead.Read ? config : null;
+    }
 
     /// <summary>The program now runs on what the file says, so it may save again.</summary>
-    internal void Adopted() => _unread = false;
+    internal void Adopted()
+    {
+        _onDefaults = false;
+        _held = false;
+    }
 
-    /// <summary>The file changed into something that cannot be read or moved aside: not to be written over.</summary>
-    internal void Hold() => _unread = true;
+    /// <summary>The file changed into something that could not be read, or was broken and could not be moved aside: not to be written over.</summary>
+    internal void Hold() => _held = true;
 
     /// <summary>One look at the file; <paramref name="config"/> is the user's only when the answer is Read, otherwise the defaults.</summary>
     internal ConfigRead Read(out SlenderConfig config)
     {
         config = SlenderConfig.Default;
-        return ReadFile(ref config);
+        return ReadFile(ref config, out _, putAside: true);
     }
 
-    private ConfigRead ReadFile(ref SlenderConfig config)
+    private ConfigRead ReadFile(ref SlenderConfig config, out string? text, bool putAside)
     {
         string path = FilePath;
-        string text;
+        text = null;
         try
         {
             if (!File.Exists(path))
@@ -98,14 +118,14 @@ public sealed class JsonConfigStore : IConfigStore
         }
         catch (Exception e) when (e is JsonException or FormatException or InvalidOperationException or ArgumentException)
         {
-            return Quarantine(path) ? ConfigRead.Broken : ConfigRead.Unread;
+            return putAside && Quarantine(path) ? ConfigRead.Broken : ConfigRead.Unread;
         }
     }
 
     public void Save(SlenderConfig config)
     {
         ArgumentNullException.ThrowIfNull(config);
-        if (_unread && File.Exists(FilePath))
+        if (Unread && File.Exists(FilePath))
         {
             throw new IOException("config.json could not be read yet, so it is not written over.");
         }
@@ -113,7 +133,9 @@ public sealed class JsonConfigStore : IConfigStore
         Directory.CreateDirectory(_directory);
         string json = JsonSerializer.Serialize(ToDto(config), ConfigJsonContext.Default.ConfigDto);
         RetryingFile.Replace(FilePath, temp => File.WriteAllText(temp, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false)), Wait);
-        _unread = false;
+        Adopted();
+        KnownText = json;
+        Known = true;
     }
 
     /// <summary>Parses the file text. Throws FormatException (or JsonException) on anything unusable.</summary>
