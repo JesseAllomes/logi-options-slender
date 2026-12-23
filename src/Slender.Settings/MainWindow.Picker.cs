@@ -497,6 +497,7 @@ public sealed partial class MainWindow
                 CornerRadius = new CornerRadius(6),
                 Padding = new Thickness(10, 0, 10, 0),
             };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(item, option.Title);
             list.Items.Add(item);
             if (current is not null && option.Action.Equals(current))
             {

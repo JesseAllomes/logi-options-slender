@@ -435,6 +435,7 @@ public sealed partial class MainWindow
                 BorderBrush = isSelected ? Ui.Mark : Ui.Brush("RuleBrush"),
                 Content = LabelContent(_items[info.Id], leftAligned: false),
             };
+            AutomationProperties.SetName(button, info.Name + ": " + PlainActionText(info));
             ushort id = info.Id;
             button.Click += (_, _) => ActivateControl(id);
             Grid.SetColumn(button, i % 2);
