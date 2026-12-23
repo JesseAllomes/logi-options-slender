@@ -17,7 +17,7 @@ namespace Slender.Tray;
 public sealed class TrayApplication : IDisposable
 {
     private const uint WM_TRAY = Win32.WM_APP + 1, WM_POST = Win32.WM_APP + 2;
-    private const nuint TimerBattery = 1, TimerKeyboard = 2, TimerGuard = 3, TimerWatchdog = 4, TimerLockKeys = 5, TimerBadge = 6, TimerConfigNotice = 7;
+    private const nuint TimerBattery = 1, TimerKeyboard = 2, TimerGuard = 3, TimerWatchdog = 4, TimerLockKeys = 5, TimerBadge = 6, TimerConfigNotice = 7, TimerWaitingEdits = 8;
     private const uint CmdHaptics = 3, CmdLaunch = 4, CmdSettings = 5, CmdQuit = 6, CmdUpdateApply = 7, CmdUpdateCheck = 8, CmdHeadsetMute = 9,
         CmdBudsNoiseBase = 20, CmdBudsFind = 30, CmdBudsSettings = 31;
     private const string WindowClass = UpdateMessages.TrayWindowClass;
@@ -39,6 +39,7 @@ public sealed class TrayApplication : IDisposable
     private readonly IForegroundApp? _foreground;
     private readonly StatusPublisher _status;
     private readonly ConfigFileWatcher? _watcher;
+    private readonly WaitingEdits _waitingEdits;
     private readonly StartupRegistration _startup;
     private readonly MemoryWatchdog? _watchdog;
     private readonly ILog _log;
@@ -224,6 +225,7 @@ public sealed class TrayApplication : IDisposable
             _foreground.Changed += OnForegroundChanged;
         }
 
+        _waitingEdits = new WaitingEdits(() => _watcher is null || _watcher.RunsOnFile(), () => _config, ApplyChange, () => Environment.TickCount64);
         if (store is JsonConfigStore json)
         {
             _watcher = new ConfigFileWatcher(json);
@@ -445,6 +447,7 @@ public sealed class TrayApplication : IDisposable
             Win32.KillTimer(h, TimerLockKeys);
             Win32.KillTimer(h, TimerBadge);
             Win32.KillTimer(h, TimerConfigNotice);
+            Win32.KillTimer(h, TimerWaitingEdits); // a click that still waits is lost with the tray
             _hwnd = 0;
             Win32.DestroyWindow(h);
             fixed (char* cls = WindowClass)
@@ -675,6 +678,9 @@ public sealed class TrayApplication : IDisposable
                 StopTimer(TimerConfigNotice);
                 ShowDueNotice();
                 break;
+            case TimerWaitingEdits:
+                Follow(_waitingEdits.Look());
+                break;
             case TimerLockKeys:
                 PollLockKeys();
                 break;
@@ -893,6 +899,8 @@ public sealed class TrayApplication : IDisposable
             return;
         }
 
+        // Read once: a waiting click can be saved while the menu is open, and a click must mean the opposite of the tick it showed.
+        bool haptics = _config.Haptics.Enabled, launch = _config.LaunchAtLogin;
         try
         {
             if (_updates is { UpdateReady: true } ready)
@@ -905,8 +913,8 @@ public sealed class TrayApplication : IDisposable
             if (_keyboardText.Length > 0) Append(menu, Win32.MF_GRAYED, 1, _keyboardText);
             AppendHeadset(menu);
             AppendBuds(menu);
-            Append(menu, _config.Haptics.Enabled ? Win32.MF_CHECKED : 0, CmdHaptics, "Haptics");
-            Append(menu, _config.LaunchAtLogin ? Win32.MF_CHECKED : 0, CmdLaunch, "Launch at login");
+            Append(menu, haptics ? Win32.MF_CHECKED : 0, CmdHaptics, "Haptics");
+            Append(menu, launch ? Win32.MF_CHECKED : 0, CmdLaunch, "Launch at login");
             Append(menu, 0, CmdSettings, "Settings…");
             Append(menu, 0, CmdUpdateCheck, _updates?.CurrentVersion is { } version ? $"Check for updates (v{version})" : "Check for updates");
             Win32.AppendMenuW(menu, Win32.MF_SEPARATOR, 0, null);
@@ -920,10 +928,11 @@ public sealed class TrayApplication : IDisposable
             switch ((uint)cmd)
             {
                 case CmdHaptics:
-                    ApplyChange(_config with { Haptics = _config.Haptics with { Enabled = !_config.Haptics.Enabled } });
+                    bool wanted = !haptics;
+                    Follow(_waitingEdits.Click(ClickKind.Haptics, c => c with { Haptics = c.Haptics with { Enabled = wanted } }));
                     break;
                 case CmdLaunch:
-                    OnLaunchClicked(!_config.LaunchAtLogin);
+                    OnLaunchClicked(!launch);
                     break;
                 case CmdHeadsetMute:
                     ToggleHeadsetMic?.Invoke();
@@ -965,12 +974,17 @@ public sealed class TrayApplication : IDisposable
     private void OnConfigFileChanged(object? sender, SlenderConfig config) => Post(() =>
     {
         _watcher?.Taken();
+        var before = _config.Keyboard;
         _config = config;
         if (_fnLockWaiting is { } fn)
         {
             _fnLockWaiting = null;
-            // Pressed just before: it goes on top of the new settings, before they reach the keyboard. An older one is out of date.
-            if (Environment.TickCount64 - fn.At < 5000) MirrorKeyboardFnLock(fn.On, fn.Channel);
+            // Saved here, before the new settings reach the keyboard.
+            if (FnLockWaiting.Decide(fn.On, fn.Channel, Environment.TickCount64 - fn.At, before, config.Keyboard,
+                    _keyboardConnected, _keyboard?.FnLockNow, _keyboard?.CurrentChannel) is { } save)
+            {
+                MirrorKeyboardFnLock(save.On, save.Channel);
+            }
         }
 
         RefreshBadge();
@@ -1506,7 +1520,22 @@ public sealed class TrayApplication : IDisposable
             return;
         }
 
-        ApplyChange(_config with { LaunchAtLogin = wanted });
+        Follow(_waitingEdits.Click(ClickKind.Launch, c => c with { LaunchAtLogin = wanted }));
+    }
+
+    private void Follow(EditResult result)
+    {
+        if (result.Waiting) StartTimer(TimerWaitingEdits, WaitingEdits.LookMs);
+        else StopTimer(TimerWaitingEdits);
+
+        if (result.NotSaved != ClickKind.None)
+        {
+            string text = TrayText.NotSaved(result.NotSaved);
+            ShowError(text);
+            ShowBalloon("Slender", text);
+        }
+
+        if (result.SyncStartup) SyncStartup();
     }
 
     private void OpenSettings(bool popover, string? deviceId = null)

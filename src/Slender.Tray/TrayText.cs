@@ -28,6 +28,18 @@ public static class TrayText
     public static string FirmwarePageBalloon(Slender.Engine.Firmware.FirmwarePageNews news) =>
         $"Version {news.Version} is out. Your mouse has {news.Installed}. Click to open Slender Settings.";
 
+    /// <summary>The balloon for menu clicks that could not be saved.</summary>
+    internal static string NotSaved(ClickKind kinds)
+    {
+        string name = kinds switch
+        {
+            ClickKind.Haptics => "Haptics",
+            ClickKind.Launch => "Launch at login",
+            _ => "Haptics and Launch at login",
+        };
+        return $"Could not save your {name} change. Another program is probably holding the settings file. Nothing was changed; try again.";
+    }
+
     /// <summary>The log line for one change of the Options+ guard.</summary>
     public static string GuardLog(GuardChange change) => change switch
     {
