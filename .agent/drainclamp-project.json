@@ -1321,12 +1321,12 @@
         "deps": [
           "c4"
         ],
-        "done": false,
-        "done_at": null,
+        "done": true,
+        "done_at": "2026-12-23T04:41:48+00:00",
         "est_min": 25,
         "goal": "way back to 1.1.61 written, then PR, merge and release 1.1.62 from a clean worktree of main",
         "id": "c5",
-        "note": "",
+        "note": "230292b (PR 3): way back to 1.1.61 is in docs/live-check.md and its setup matches the GitHub copy; merged, 1.1.62 released from a clean worktree of main; every package on GitHub matches the built file; the running tray downloaded it and installs it when it next exits",
         "parallel": "no",
         "size": "small",
         "start": {
@@ -1338,6 +1338,94 @@
           "docs/live-check.md"
         ],
         "why": "release"
+      }
+    ],
+    "m73": [
+      {
+        "done": false,
+        "done_at": null,
+        "est_min": 10,
+        "goal": "device list, battery history and window choices survive a held file (built: 6b0a4e8 on m73-held-files; join to main, full tests)",
+        "id": "c1",
+        "note": "",
+        "parallel": "no",
+        "targets": [
+          "src/Slender.Engine/Devices/KnownDeviceStore.cs",
+          "src/Slender.Engine/Battery/BatteryHistory.cs",
+          "src/Slender.Settings/Logic/UiState.cs",
+          "src/Slender.Engine/Config/JsonConfigStore.cs"
+        ],
+        "why": "the next chunk changes the same files"
+      },
+      {
+        "deps": [
+          "c1"
+        ],
+        "done": false,
+        "done_at": null,
+        "est_min": 25,
+        "goal": "a damaged settings file goes back to the last good copy, and the user is told once",
+        "id": "c2",
+        "note": "",
+        "parallel": "no",
+        "targets": [
+          "src/Slender.Engine/Config/JsonConfigStore.cs",
+          "src/Slender.Engine/Config/ConfigFileWatcher.cs",
+          "src/Slender.Tray/TrayApplication.cs",
+          "src/Slender.Tray/TrayText.cs"
+        ],
+        "why": "shares files with c1"
+      },
+      {
+        "deps": [
+          "c2"
+        ],
+        "done": false,
+        "done_at": null,
+        "est_min": 25,
+        "goal": "the 3CX page says it is there, and its files are renewed with each update",
+        "id": "c3",
+        "note": "",
+        "parallel": "no",
+        "targets": [
+          "tools/Slender.EdgeRinger",
+          "tools/Slender.RingerHost",
+          "src/Slender.Engine/Ringer/RingerInstaller.cs",
+          "src/Slender.Settings/MainWindow.Ringer.cs"
+        ],
+        "why": "changes TrayApplication after c2"
+      },
+      {
+        "deps": [
+          "c3"
+        ],
+        "done": false,
+        "done_at": null,
+        "est_min": 25,
+        "goal": "optional weekly look at the MX Master 4 firmware page, off by default",
+        "id": "c4",
+        "note": "",
+        "parallel": "no",
+        "targets": [
+          "src/Slender.Engine/Firmware",
+          "src/Slender.Tray/TrayApplication.cs",
+          "src/Slender.Settings"
+        ],
+        "why": "changes the tray and Settings after c3"
+      },
+      {
+        "done": false,
+        "done_at": null,
+        "est_min": 10,
+        "goal": "no local path in the published files, with a guard in the release script",
+        "id": "c5",
+        "note": "",
+        "parallel": "yes",
+        "targets": [
+          "Directory.Build.props",
+          "scripts/Build-Setup.ps1"
+        ],
+        "why": "shares no files with the others"
       }
     ]
   },
@@ -1554,12 +1642,12 @@
     }
   },
   "presence": {
-    "heartbeat": "2026-12-23T04:27:22+00:00",
+    "heartbeat": "2026-12-23T04:42:58+00:00",
     "host": "claude",
     "session": "Slender lead",
     "since": "2026-12-23T04:27:22+00:00"
   },
-  "rev": 873,
+  "rev": 884,
   "review": {
     "advice": [],
     "config": {
@@ -45126,7 +45214,7 @@
       "start": "2026-12-22T23:11:22+00:00"
     },
     {
-      "end": "2026-12-23T04:27:23+00:00",
+      "end": "2026-12-23T04:41:48+00:00",
       "id": "s27",
       "note": "",
       "source": "auto",
