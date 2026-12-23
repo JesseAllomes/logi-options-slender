@@ -1,4 +1,4 @@
-<!-- drainclamp-build: state; schema=1; generation=282 -->
+<!-- drainclamp-build: state; schema=1; generation=283 -->
 # DrainClamp state
 
 <!-- DC:ARCH -->
@@ -168,7 +168,6 @@ Weekly firmware look (user 2026-12-23; replaces the line on the firmware release
 <!-- /DC:VERIFY -->
 
 <!-- DC:LOG -->
-- 2026-12-22T13:32:49+00:00 dbdd91ac m70 c1 (3dfb42a): Slender can let go of the mouse and keyboard and take them back; 2699 tests pass. Findings for c2 to c5 are in plans/m70.md. Log evidence for e11: every past Buds pick-up fell on a retry tick, none on a Windows push; Windows recorded a Buds connection on 21 Dec that Slender missed between two dials. Next c2, Options+ detection
 - 2026-12-22T14:03:20+00:00 45748d51 m70 c2 (b7df093): Slender notices Options+ while running, lets go, tells the user once per return and takes the devices back after two clear checks; 2713 tests pass, build clean. Every install call checked: user-started or on exit. Tray wiring, balloon and sleep/wake not seen live. Next c3, Galaxy Buds dialling
 - 2026-12-22T17:48:58+00:00 0c1bf4db m70 c3 to c5 done and Gate 6 round R15 run: 4 confirmed findings fixed in 16472da (r123 re-check still due), 2780 tests pass. Next: round R16 over c1 and c2 and the rest, then PII scan, PR, merge, release. Steps in plans/m70.md
 - 2026-12-22T20:29:46+00:00 04caa8f3 m70 closed: Slender stands down for Options+ within a second of it touching a device and leaves what it set; Buds dialled only when Windows says connected; Store app buttons, icons and macros survive updates; ring log lines; mouse answer with the headset base as ring source. Gate 6 R18 and R19 REVIEW-PASS, 2803 tests pass. Next: PR, merge, release 1.1.61, then m72
@@ -188,4 +187,5 @@ Weekly firmware look (user 2026-12-23; replaces the line on the firmware release
 - 2026-12-23T12:04:58+00:00 4c9fe84d m75 paused 23 Dec, about 11 pm (usage limit): c1 6b8b1b8 and c2 e0bf646 done and tested per class, t22 to t25 and e18 closed; c4 has only an uncompiled draft kept outside the repo, c3 not started in the repo; no full suite and no Gate 6 yet; nothing released
 - 2026-12-23T15:19:55+00:00 8c3967de m75 c4 (5f88f52) and c3 (8a60648) done, all 3,372 tests pass on 8a60648's files; c5 added: a restore that cannot finish at start is answered Missing, so defaults can be saved over the user's settings; t27: relay.js sends unguarded
 - 2026-12-23T15:23:34+00:00 a47cb2df m75: plan with c5 approved 24 Dec 2026 (user, 22 Dec: "Ive given full control to go ahead"; coordinator: "read, within limits", plus one plain message while saving is refused). Design of c5 ready, not built.
+- 2026-12-23T16:31:30+00:00 2fde041b m75: R33 closed, four fixes re-checked, sync proved to start again by itself after a restore; 3,387 tests pass. R35 on the test files is open: r229 and r231 to fix
 <!-- /DC:LOG -->
