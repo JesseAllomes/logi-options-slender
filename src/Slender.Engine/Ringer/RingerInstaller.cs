@@ -207,16 +207,22 @@ public sealed class RingerInstaller
     }
 
     /// <summary>The "version" of the extension that ships with this Slender, or null when it can't be read.</summary>
-    public string? ShippedExtensionVersion()
+    public string? ShippedExtensionVersion() => VersionIn(_sourceExtension);
+
+    /// <summary>The "version" of the copy in the folder Edge loads, or null when it can't be read. Never throws.</summary>
+    public string? InstalledExtensionVersion() => VersionIn(ExtensionDirectory);
+
+    private string? VersionIn(string directory)
     {
         try
         {
-            if (_files.ReadAllText(Path.Combine(_sourceExtension, "manifest.json")) is not { } text) return null;
+            if (_files.ReadAllText(Path.Combine(directory, "manifest.json")) is not { } text) return null;
             using var doc = JsonDocument.Parse(text);
             return doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("version", out var v)
                 && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
         }
-        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException) { return null; }
+        // InvalidOperationException: a string with half a surrogate pair.
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or IOException or UnauthorizedAccessException or System.Security.SecurityException) { return null; }
     }
 
     /// <summary>The one 3CX address every content script of an installed manifest matches; null when there is none, or more than one.</summary>

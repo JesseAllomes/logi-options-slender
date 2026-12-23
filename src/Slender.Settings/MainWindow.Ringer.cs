@@ -107,13 +107,26 @@ public sealed partial class MainWindow
         extension.Margin = new Thickness(0, 4, 0, 0);
         PagePanel.Children.Add(extension);
         string? shipped = installer.ShippedExtensionVersion();
+        string? installed = null; // unknown until read, and unknown says nothing
+        int reads = 0;
 
         void ShowStatus()
         {
             var s = _status.Status;
             status.Text = RingerText.Status(setUp, s?.LastRingSignal, s?.LastRingSource);
             extension.Visibility = setUp ? Visibility.Visible : Visibility.Collapsed;
-            extension.Text = RingerText.Extension(s?.RingExtensionSeen, s?.RingExtensionVersion, s?.RingExtensionHeadset, shipped);
+            extension.Text = RingerText.Extension(s?.RingExtensionSeen, s?.RingExtensionVersion, s?.RingExtensionHeadset, shipped, installed);
+        }
+
+        // Off the UI thread so the page never waits for the disk; only the newest read counts.
+        async Task ReadInstalled()
+        {
+            int read = ++reads;
+            installed = null;
+            string? found = await Task.Run(installer.InstalledExtensionVersion);
+            if (read != reads) return;
+            installed = found;
+            ShowStatus();
         }
 
         void Apply(RingerInstallResult result, bool ok)
@@ -123,6 +136,7 @@ public sealed partial class MainWindow
             setUp = installer.IsSetUp();
             removeButton.IsEnabled = setUp;
             folderButton.IsEnabled = setUp;
+            _ = ReadInstalled();
             ShowStatus();
         }
 
@@ -166,6 +180,7 @@ public sealed partial class MainWindow
             message.Foreground = origin is not null ? Ui.Muted : Ui.Warn;
         };
 
+        _ = ReadInstalled();
         ShowStatus();
         _status.Changed += ShowStatus;
         status.Unloaded += (_, _) => _status.Changed -= ShowStatus;

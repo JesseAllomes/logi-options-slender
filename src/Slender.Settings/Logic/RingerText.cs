@@ -24,15 +24,32 @@ public static class RingerText
 
     /// <summary>
     /// When the Edge extension last said it was on a 3CX page, and what to do about an old version or a page without a ringing headset.
-    /// <paramref name="shipped"/> is the version this Slender ships (null = unknown, so nothing is said about reloading).
+    /// <paramref name="shipped"/> is the version this Slender ships, <paramref name="installed"/> the one in the folder Edge loads.
+    /// Versions are compared as versions; one that can't be read says nothing.
     /// </summary>
-    public static string Extension(DateTimeOffset? seen, string? version, bool? headset, string? shipped)
+    public static string Extension(DateTimeOffset? seen, string? version, bool? headset, string? shipped, string? installed)
     {
-        if (seen is not { } at) return "Edge extension: not seen yet. Reload the 3CX tab; if this stays, reload the extension in edge://extensions first.";
+        // Old files in the folder: reloading would only load them again, so Set up comes first.
+        var ready = ReadVersion(installed);
+        string? notInPlace = ready is not null && ReadVersion(shipped) is { } wanted && ready < wanted
+            ? "\nThe new extension files are not in place yet. Press Set up." : null;
+        if (seen is not { } at) return "Edge extension: not seen yet. Reload the 3CX tab; if this stays, reload the extension in edge://extensions first." + notInPlace;
         string text = $"Edge extension: last seen {at.ToLocalTime().ToString("d MMM, h:mm tt", CultureInfo.InvariantCulture)} (version {version})";
-        if (shipped is not null && version != shipped) text += "\nReload it in Edge: edge://extensions, Reload, then reload the 3CX tab.";
+        if (notInPlace is not null) text += notInPlace;
+        else if (ready is not null && ReadVersion(shipped) is not null && ReadVersion(version) is { } loaded && loaded < ready) text += "\nReload it in Edge: edge://extensions, Reload, then reload the 3CX tab.";
         if (headset == false) text += "\nEdge hasn't given the 3CX page a headset that can ring, so from that page only notifications can start the buzz.";
         return text;
+    }
+
+    /// <summary>One to four numbers with dots between, as Edge writes them; a missing one is zero (1.2 is 1.2.0). Null for anything else.</summary>
+    private static Version? ReadVersion(string? text)
+    {
+        string[] parts = text?.Split('.') ?? [];
+        if (parts.Length is < 1 or > 4) return null;
+        Span<int> numbers = stackalloc int[4];
+        for (int i = 0; i < parts.Length; i++)
+            if (!int.TryParse(parts[i], NumberStyles.None, CultureInfo.InvariantCulture, out numbers[i])) return null;
+        return new Version(numbers[0], numbers[1], numbers[2], numbers[3]);
     }
 
     public const string SourceHelp = "The headset base works with any phone app and needs no setup. 3CX in Edge needs the extension set up below.";
