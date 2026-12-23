@@ -99,15 +99,15 @@ This is a live check of a real firmware tool: it changes what is inside the mous
 - If Logi Options+ will not go away, remove it in Windows Settings, Apps.
 - If a screen or Logitech's installer is stuck and no device is in the middle of an update, restart the PC and open Settings, General again: it carries on from where it was. "Stop following this update", where it is offered, only drops Slender's note; it starts, ends and removes nothing.
 
-## If 1.1.64 has to go: the way back to 1.1.63
+## If 1.1.65 has to go: the way back to 1.1.64
 
 Use this when Slender does not start, its Settings window does not open, or the mouse or keyboard misbehaves after the update. A Slender that does not start cannot update itself, so this is done by hand.
 
 1. Don't start this in the middle of a firmware update. If Settings opens and shows "Firmware update not finished", finish it or press **Undo** first.
-2. Open https://github.com/JesseAllomes/logi-options-slender/releases/tag/v1.1.63 and download `SlenderApp-win-Setup.exe`. The lead also keeps a copy beside the repo, in the folder `way-back-1.1.63`.
+2. Open https://github.com/JesseAllomes/logi-options-slender/releases/tag/v1.1.64 and download `SlenderApp-win-Setup.exe`. The lead also keeps a copy beside the repo, in the folder `way-back-1.1.64`.
 3. Quit Slender from the tray menu if it is there, then run that setup and accept the older version if it asks. No admin rights are needed. Your settings stay: both versions use the same files.
-4. If 1.1.63 has the same trouble, do steps 2 and 3 again with 1.1.62: https://github.com/JesseAllomes/logi-options-slender/releases/tag/v1.1.62 (copy in `way-back-1.1.62`). It reads the same settings and ignores the files that came with 1.1.63 (`config.last-good.json`, `config.restored` and `firmware-page.json`).
-5. The older version finds 1.1.64 again and would install it the next time it exits. So the lead's next step is a 1.1.65 made from the tag of the version that works, which then reaches every copy by itself.
+4. If 1.1.64 has the same trouble, do steps 2 and 3 again with 1.1.63: https://github.com/JesseAllomes/logi-options-slender/releases/tag/v1.1.63 (copy in `way-back-1.1.63`). It reads the same settings. The one before that, 1.1.62 (copy in `way-back-1.1.62`), does too; it ignores the files that came with 1.1.63 (`config.last-good.json`, `config.restored` and `firmware-page.json`).
+5. The older version finds 1.1.65 again and would install it the next time it exits. So the lead's next step is a 1.1.66 made from the tag of the version that works, which then reaches every copy by itself.
 
 ## Not in this sitting
 
