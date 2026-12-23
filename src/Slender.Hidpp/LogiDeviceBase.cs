@@ -411,7 +411,11 @@ public abstract class LogiDeviceBase : IDisposable
                     break;
                 }
             }
-            if (device == null) return null;
+            if (device == null)
+            {
+                channel.Dispose(); // no session owns it yet; left open it keeps a handle and a reader for good
+                return null;
+            }
 
             session = new Session(channel, device) { Token = ct };
             channel.Notification += OnNotification;
