@@ -1,4 +1,4 @@
-<!-- drainclamp-build: state; schema=1; generation=280 -->
+<!-- drainclamp-build: state; schema=1; generation=281 -->
 # DrainClamp state
 
 <!-- DC:ARCH -->
@@ -168,7 +168,6 @@ Weekly firmware look (user 2026-12-23; replaces the line on the firmware release
 <!-- /DC:VERIFY -->
 
 <!-- DC:LOG -->
-- 2026-12-22T13:04:37+00:00 801a81d6 PR #1 (roadmap matched to the code, live check list) merged as caf4f31; one GOVID allow rule for "2026-12" (a log date after the word plan) added to the privacy scan, approved by the coordinator. m70 started on branch m70-always-on-faults; m72 (firmware updates without keeping Options+) added after it from the words of the user; m71 redesign stays last
 - 2026-12-22T13:06:51+00:00 072dea5e m72 scout (read only, 2026-12-23): no reliable public source lists the latest firmware for both devices. MX Master 4: Logitech support page "MX Master 4 Firmware Release Notes" (27.3.19, 30 Mar 2026), readable without sign-in, but Logitech terms bar automated access without written permission; K860: no version found; LVFS stable metadata has only Unifying receivers; the Options+ update feed gives only an app version; winget Logitech.OptionsPlus installs from the Logitech URL with a hash (silent removal unverified). Recommendation: no "new firmware" alert; show the installed version, a button that opens the release notes page, and a user-started install and removal of Options+
 - 2026-12-22T13:32:49+00:00 dbdd91ac m70 c1 (3dfb42a): Slender can let go of the mouse and keyboard and take them back; 2699 tests pass. Findings for c2 to c5 are in plans/m70.md. Log evidence for e11: every past Buds pick-up fell on a retry tick, none on a Windows push; Windows recorded a Buds connection on 21 Dec that Slender missed between two dials. Next c2, Options+ detection
 - 2026-12-22T14:03:20+00:00 45748d51 m70 c2 (b7df093): Slender notices Options+ while running, lets go, tells the user once per return and takes the devices back after two clear checks; 2713 tests pass, build clean. Every install call checked: user-started or on exit. Tray wiring, balloon and sleep/wake not seen live. Next c3, Galaxy Buds dialling
@@ -188,4 +187,5 @@ Weekly firmware look (user 2026-12-23; replaces the line on the firmware release
 - 2026-12-23T11:05:18+00:00 e16cdc0d m75 opened on branch m75-small-fixes for 1.1.65; plan in plans/m75.md approved: user 2026-12-22 'Ive given full control to go ahead', coordinator 2026-12-23 'read, within limits' with two conditions on c4 (a failed save is shown where it was clicked; launch-at-login is repeated only after a click on it). c1 started
 - 2026-12-23T11:58:39+00:00 89de1b31 m75 c1 (6b8b1b8) and c2 done; c3 (tests only, own worktree m75-c3, joined after) and c4 are built side by side: no shared file, mission rule for chunks that don't overlap
 - 2026-12-23T12:04:58+00:00 4c9fe84d m75 paused 23 Dec, about 11 pm (usage limit): c1 6b8b1b8 and c2 e0bf646 done and tested per class, t22 to t25 and e18 closed; c4 has only an uncompiled draft kept outside the repo, c3 not started in the repo; no full suite and no Gate 6 yet; nothing released
+- 2026-12-23T15:19:55+00:00 8c3967de m75 c4 (5f88f52) and c3 (8a60648) done, all 3,372 tests pass on 8a60648's files; c5 added: a restore that cannot finish at start is answered Missing, so defaults can be saved over the user's settings; t27: relay.js sends unguarded
 <!-- /DC:LOG -->
