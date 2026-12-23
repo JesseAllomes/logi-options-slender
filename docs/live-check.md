@@ -18,6 +18,7 @@ You need: the mouse, the keyboard, the headset on its base, the earbuds in their
    - See: it is there and switched on. If it is missing, press **Set up** on the 3CX tab, then **Load unpacked** and pick the folder Slender opens. Reload the 3CX page afterwards.
    - Lead reads: nothing proves this step in the log; what you see in Edge is the check. (`3cx ringer host copy:` is written only when Slender starts, and says nothing about Edge.)
    - Why first: the ringer was set up on 28 October, but Slender has never recorded a ring.
+   - Then: in `edge://extensions` press **Reload** on "Slender 3CX ringer" and reload the 3CX tab. The 3CX tab in Settings should say "Edge extension: last seen ... (version 1.2.0)". "Not seen yet" means Edge did not load it, or it could not reach Slender.
 
 ## 1. Pictures (closes m60)
 
@@ -77,6 +78,7 @@ This is a live check of a real firmware tool: it changes what is inside the mous
 13. **Open Settings, General, and look at Firmware.**
     - See: a version for the mouse and the keyboard, a Release notes row and an Update firmware row. No bar at the top.
     - Lead reads: status `firmware`, `firmwareReadAt` and `firmwareSince` for both devices.
+    - Also turn on "Check Logitech's page for new firmware". See: "First look within the hour." Within about an hour it says what Logitech's page lists, or "Couldn't check". Turn it off afterwards if you don't want it.
 14. **Press "Update firmware". Answer Yes to the Windows admin prompt.** If Options+ is not installed, this installs it first and takes a few minutes; carrying on accepts Logitech's licence.
     - See: Options+ opens, Settings shows step "Update" with "Slender has let go", and a bar "Firmware update not finished" is at the top. The mouse and keyboard still work as plain Windows devices.
     - Lead reads: `%LOCALAPPDATA%\Slender\firmware-update.json` is there; status `pausedForOptionsPlus: true`.
@@ -97,16 +99,14 @@ This is a live check of a real firmware tool: it changes what is inside the mous
 - If Logi Options+ will not go away, remove it in Windows Settings, Apps.
 - If a screen or Logitech's installer is stuck and no device is in the middle of an update, restart the PC and open Settings, General again: it carries on from where it was. "Stop following this update", where it is offered, only drops Slender's note; it starts, ends and removes nothing.
 
-## If 1.1.62 has to go: the way back to 1.1.61
+## If 1.1.63 has to go: the way back to 1.1.62
 
 Use this when Slender does not start, its Settings window does not open, or the mouse or keyboard misbehaves after the update. A Slender that does not start cannot update itself, so this is done by hand.
 
 1. Don't start this in the middle of a firmware update. If Settings opens and shows "Firmware update not finished", finish it or press **Undo** first.
-2. Open https://github.com/JesseAllomes/logi-options-slender/releases/tag/v1.1.61 and download `SlenderApp-win-Setup.exe`. The lead also keeps a copy in the repo's `artifacts/way-back-1.1.61` folder.
-3. Quit Slender from the tray menu if it is there, then run that setup and accept the older version if it asks. No admin rights are needed. Your settings stay: 1.1.61 reads the same files and ignores the two new ones (`firmware-history.txt` and `firmware-update.json`).
-4. 1.1.61 finds 1.1.62 again and would install it the next time it exits. So the lead's next step is a 1.1.63 made from the tag `v1.1.61`, which then reaches every copy by itself.
-
-If Logi Options+ was left installed, 1.1.61 lets go of the mouse and keyboard while it runs, as before. Its own **Squash Options+** button in Settings, General, switches it off.
+2. Open https://github.com/JesseAllomes/logi-options-slender/releases/tag/v1.1.62 and download `SlenderApp-win-Setup.exe`. The lead also keeps a copy beside the repo, in the folder `way-back-1.1.62`.
+3. Quit Slender from the tray menu if it is there, then run that setup and accept the older version if it asks. No admin rights are needed. Your settings stay: 1.1.62 reads the same files and ignores the new ones (`config.last-good.json`, `config.restored` and `firmware-page.json`).
+4. 1.1.62 finds 1.1.63 again and would install it the next time it exits. So the lead's next step is a 1.1.64 made from the tag `v1.1.62`, which then reaches every copy by itself.
 
 ## Not in this sitting
 

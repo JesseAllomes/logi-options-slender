@@ -67,6 +67,7 @@ public sealed partial class MainWindow : Window
         _icons = new IconService(Path.Combine(SlenderPaths.AssetsDirectory, "icons"));
 
         _config.Changed += OnConfigChanged;
+        _config.Noticed += ShowConfigNotice;
         Slender.Engine.Macros.MacroLabels.Resolver = id => MacroOps.Find(_config.Config, id)?.Name; // labels show a macro by name
         _status.Changed += OnStatusChanged;
         Closed += OnClosed;
@@ -110,8 +111,20 @@ public sealed partial class MainWindow : Window
 
         _ready = true;
         RebuildAll();
+        ShowConfigNotice(); // not before: the popover has no message bar
         _ = RefreshFirmwareAsync(); // the unfinished-update bar, on whatever page opens
         FocusSelectedHotspot(keyboard: false); // no focus ring until the user presses a key
+    }
+
+    /// <summary>Says once that config.json was moved aside, when this program was the one to move it.</summary>
+    private void ShowConfigNotice()
+    {
+        if (!_ready || _config.TakeNotice() is not { } notice)
+        {
+            return;
+        }
+
+        InfoHost.Children.Add(new InfoBar { IsOpen = true, IsClosable = true, Severity = InfoBarSeverity.Warning, Title = "Settings file", Message = notice.Message });
     }
 
     private async Task SaveSnapshotAsync(string path)
@@ -505,7 +518,12 @@ public sealed partial class MainWindow : Window
             return false;
         }
 
-        if (target.Buds)
+        if (target.Firmware)
+        {
+            _page = Page.General;
+            _firmwareScroll = true; // into view once the PC has been read
+        }
+        else if (target.Buds)
         {
             _page = Page.Buds;
         }

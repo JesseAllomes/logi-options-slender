@@ -1,5 +1,6 @@
 // Page world (3CX web client). Watches for the two signs that a call is ringing and posts start/stop only. It never reads, keeps or
-// sends call content (names, numbers, titles): only the event and which signal fired ("hid" or "notification").
+// sends call content (names, numbers, titles): only the event and which signal fired ("hid" or "notification"), and once per page load
+// "here" with whether this page may already use a headset that can ring.
 (() => {
   'use strict';
   const TYPE = 'slender-3cx-ringer';
@@ -53,7 +54,17 @@
     return false;
   }
 
-  if (typeof module === 'object' && module.exports) { module.exports = { ringerLocation, fieldOn, fullUsage }; return; }
+  /** True when one of these WebHID devices has a Ringer in an output report: the page could hear it ring. */
+  function hasRinger(devices) {
+    for (const device of devices || []) {
+      for (const c of walk(device.collections)) {
+        if ((c.outputReports || []).some((report) => ringerLocation(device.collections, report.reportId))) return true;
+      }
+    }
+    return false;
+  }
+
+  if (typeof module === 'object' && module.exports) { module.exports = { ringerLocation, fieldOn, fullUsage, hasRinger }; return; }
 
   // Each signal reports changes only: a repeated "on" is not a new ring.
   const active = { hid: false, notification: false };
@@ -106,4 +117,11 @@
   }
 
   window.addEventListener('pagehide', () => { set('hid', false); set('notification', false); });
+
+  // Once per page load: the extension is here. getDevices lists only what the page was already given; it never prompts.
+  (async () => {
+    let headset = false;
+    try { headset = hasRinger(await navigator.hid.getDevices()); } catch { /* no WebHID, or refused: no headset */ }
+    window.postMessage({ type: TYPE, event: 'here', headset }, window.location.origin);
+  })().catch(() => { /* never an error in the page */ });
 })();

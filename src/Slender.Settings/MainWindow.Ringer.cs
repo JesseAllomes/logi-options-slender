@@ -23,7 +23,8 @@ public sealed partial class MainWindow
 
         AddSection("3CX RINGER");
         var help = Ui.Text("Rings the mouse while a call is ringing in the 3CX web client in Edge, until you answer, the caller hangs up, or you click a mouse button. "
-            + "Only \"ringing started\" and \"ringing stopped\" leave the page; no names or numbers are read. Off until you set it up.", 12, Ui.Muted);
+            + "Only \"ringing started\" and \"ringing stopped\" leave the page, plus, once when it loads, the extension's version and whether it has a headset "
+            + "that can ring; no names or numbers are read. Off until you set it up.", 12, Ui.Muted);
         help.TextWrapping = TextWrapping.Wrap;
         help.Margin = new Thickness(0, 0, 0, 6);
         PagePanel.Children.Add(help);
@@ -101,10 +102,18 @@ public sealed partial class MainWindow
         status.Margin = new Thickness(0, 6, 0, 0);
         PagePanel.Children.Add(status);
 
+        var extension = Ui.Text(string.Empty, 12, Ui.Muted);
+        extension.TextWrapping = TextWrapping.Wrap;
+        extension.Margin = new Thickness(0, 4, 0, 0);
+        PagePanel.Children.Add(extension);
+        string? shipped = installer.ShippedExtensionVersion();
+
         void ShowStatus()
         {
             var s = _status.Status;
             status.Text = RingerText.Status(setUp, s?.LastRingSignal, s?.LastRingSource);
+            extension.Visibility = setUp ? Visibility.Visible : Visibility.Collapsed;
+            extension.Text = RingerText.Extension(s?.RingExtensionSeen, s?.RingExtensionVersion, s?.RingExtensionHeadset, shipped);
         }
 
         void Apply(RingerInstallResult result, bool ok)

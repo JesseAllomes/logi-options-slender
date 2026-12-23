@@ -135,4 +135,32 @@ public class NativeMessageTests
         Assert.Equal((uint)expected.Length, BinaryPrimitives.ReadUInt32LittleEndian(bytes));
         Assert.Equal(expected, Encoding.UTF8.GetString(bytes, 4, bytes.Length - 4));
     }
+
+    private static ExtensionHello? Hello(string json) => NativeMessage.ParseHello(Encoding.UTF8.GetBytes(json));
+
+    [Theory]
+    [InlineData("""{"event":"here","version":"1.2.0","headset":true}""", "1.2.0", true)]
+    [InlineData("""{"headset":false,"version":"12.34.56.78.901","event":"here"}""", "12.34.56.78.901", false)]
+    public void A_good_here_message_is_read(string json, string version, bool headset)
+    {
+        Assert.Equal(new ExtensionHello(version, headset), Hello(json));
+        Assert.Null(NativeMessage.Parse(Encoding.UTF8.GetBytes(json))); // never a ring
+        Assert.Null(NativeMessage.ParseResult(Encoding.UTF8.GetBytes(json)));
+        Assert.False(NativeMessage.IsPoll(Encoding.UTF8.GetBytes(json)));
+    }
+
+    [Theory]
+    [InlineData("""{"event":"here","version":"1.2.0"}""")]
+    [InlineData("""{"event":"here","headset":true}""")]
+    [InlineData("""{"event":"here","version":"1.2.0","headset":true,"title":"x"}""")]
+    [InlineData("""{"event":"here","version":"1.2.0","headset":"true"}""")]
+    [InlineData("""{"event":"here","version":12,"headset":true}""")]
+    [InlineData("""{"event":"here","version":"","headset":true}""")]
+    [InlineData("""{"event":"here","version":"1.2.0 yes","headset":true}""")]
+    [InlineData("""{"event":"here","version":"1.2.0\nbuild","headset":true}""")]
+    [InlineData("""{"event":"here","version":"1234567890.12345","headset":true}""")]
+    [InlineData("""{"event":"there","version":"1.2.0","headset":true}""")]
+    [InlineData("""{"event":"here","version":"1.2.0","headset":true,"headset":false}""")]
+    [InlineData("not json")]
+    public void A_wrong_here_message_is_refused(string json) => Assert.Null(Hello(json));
 }

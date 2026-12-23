@@ -174,7 +174,7 @@ public sealed class ConfigV2Tests : IDisposable
         SlenderConfig loaded = Store().Load();
 
         Assert.Equal(SlenderConfig.Default.Profiles.Count, loaded.Profiles.Count); // FormatException is quarantined
-        Assert.False(File.Exists(FilePath));
+        Assert.DoesNotContain("diagonal", File.ReadAllText(FilePath)); // the last good copy is back
         Assert.Single(Directory.GetFiles(_dir, "config.json.bad-*"));
     }
 }
@@ -461,6 +461,50 @@ public sealed class ConfigFileWatcherTests : IDisposable
     }
 
     [Fact]
+    public void What_was_put_back_is_not_handed_on_as_a_change_made_elsewhere()
+    {
+        var store = new JsonConfigStore(_dir) { Wait = _ => { } };
+        store.Save(Users);
+        store.Load();
+        using var watcher = new ConfigFileWatcher(store);
+        int changed = 0, putAside = 0, noticed = 0;
+        watcher.Changed += (_, _) => changed++;
+        watcher.PutAside += (_, _) => putAside++;
+        watcher.Noticed += (_, _) => noticed++;
+        File.WriteAllText(store.FilePath, "{ half");
+
+        watcher.CheckNow();
+        watcher.CheckNow();
+
+        Assert.Equal((0, 1, 1), (changed, putAside, noticed));
+        Assert.Equal(new ConfigNotice(PutBack: true, Newer: false), store.TakeNotice());
+        Assert.True(File.Exists(store.FilePath));
+        store.Save(Users);
+    }
+
+    [Fact]
+    public void Running_on_defaults_the_copy_put_back_later_is_handed_on()
+    {
+        new JsonConfigStore(_dir).Save(Users);
+        var store = new JsonConfigStore(_dir) { Wait = _ => { } };
+        File.WriteAllText(store.FilePath, "{ half");
+        using (new FileStream(store.FilePath, FileMode.Open, FileAccess.Read, FileShare.None)) store.Load();
+        using var watcher = new ConfigFileWatcher(store);
+        SlenderConfig? handed = null;
+        int putAside = 0;
+        watcher.Changed += (_, c) => handed = c;
+        watcher.PutAside += (_, _) => putAside++;
+
+        watcher.CheckNow();
+
+        Assert.True(handed!.LaunchAtLogin);
+        Assert.Equal(0, putAside);
+        Assert.Throws<IOException>(() => store.Save(SlenderConfig.Default)); // not yet run on
+        watcher.Taken();
+        store.Save(handed);
+    }
+
+    [Fact]
     public void A_change_between_the_load_and_the_watcher_is_not_missed()
     {
         new JsonConfigStore(_dir).Save(SlenderConfig.Default);
@@ -487,6 +531,58 @@ public sealed class ConfigFileWatcherTests : IDisposable
         watcher.CheckNow();
         watcher.Taken();
         store.Save(Users);
+    }
+
+    [Fact]
+    public void RunsOnFile_is_false_while_another_programs_change_waits()
+    {
+        var store = new JsonConfigStore(_dir);
+        store.Save(SlenderConfig.Default);
+        using var watcher = new ConfigFileWatcher(store);
+        Assert.True(watcher.RunsOnFile());
+
+        new JsonConfigStore(_dir).Save(Users);
+        Assert.False(watcher.RunsOnFile());
+        watcher.CheckNow();
+        Assert.False(watcher.RunsOnFile());
+        watcher.Taken();
+        Assert.True(watcher.RunsOnFile());
+
+        store.Save(SlenderConfig.Default);
+        watcher.NoteOwnWrite();
+        Assert.True(watcher.RunsOnFile());
+    }
+
+    [Fact]
+    public void RunsOnFile_is_false_while_the_file_is_held()
+    {
+        var store = new JsonConfigStore(_dir) { Wait = _ => { } };
+        store.Save(SlenderConfig.Default);
+        using var watcher = new ConfigFileWatcher(store);
+        using (new FileStream(store.FilePath, FileMode.Open, FileAccess.Read, FileShare.None)) Assert.False(watcher.RunsOnFile());
+        Assert.True(watcher.RunsOnFile());
+    }
+
+    [Fact]
+    public void RunsOnFile_is_true_with_no_file()
+    {
+        var store = new JsonConfigStore(_dir);
+        store.Load();
+        using var watcher = new ConfigFileWatcher(store);
+        Assert.True(watcher.RunsOnFile());
+    }
+
+    [Fact]
+    public void RunsOnFile_is_true_when_the_file_was_deleted()
+    {
+        var store = new JsonConfigStore(_dir);
+        store.Save(Users);
+        using var watcher = new ConfigFileWatcher(store);
+        File.Delete(store.FilePath);
+        Assert.True(watcher.RunsOnFile());
+
+        new JsonConfigStore(_dir).Save(SlenderConfig.Default);
+        Assert.False(watcher.RunsOnFile());
     }
 
     [Fact]

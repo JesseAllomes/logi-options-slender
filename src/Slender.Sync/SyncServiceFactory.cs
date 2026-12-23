@@ -34,6 +34,49 @@ public sealed class FileConfigFile : IConfigFile
     }
 }
 
+/// <summary>config.restored, written by JsonConfigStore beside config.json.</summary>
+public sealed class FileRestoredMark : IRestoredMark
+{
+    private readonly string _path;
+
+    public FileRestoredMark(string path)
+    {
+        _path = path;
+    }
+
+    /// <summary>A mark that is there and cannot be read is there all the same, with a hash nobody knows.</summary>
+    public string? Read()
+    {
+        try
+        {
+            return File.Exists(_path) ? File.ReadAllText(_path).Trim() : null;
+        }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return string.Empty;
+        }
+    }
+
+    public void Clear(string seen)
+    {
+        try
+        {
+            if (Read() == seen)
+            {
+                File.Delete(_path);
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // Still there: the next pass compares again.
+        }
+    }
+}
+
 public static class SyncServiceFactory
 {
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(30) };
@@ -44,6 +87,7 @@ public static class SyncServiceFactory
     {
         SyncSettings settings = SyncSettings.LoadDefault();
         var file = new FileConfigFile(SyncPaths.ConfigFile);
+        var restored = new FileRestoredMark(Path.Combine(Path.GetDirectoryName(SyncPaths.ConfigFile)!, "config.restored"));
         if (!settings.IsConfigured)
         {
             return new SyncService(settings, null, null, file, SyncPaths.ManifestFile, usable);
@@ -51,7 +95,7 @@ public static class SyncServiceFactory
 
         var auth = new MsalSyncAuth(settings.ClientId!, SyncPaths.StateDirectory);
         var graph = new GraphSyncClient(Http, auth.GetTokenAsync);
-        return new SyncService(settings, auth, graph, file, SyncPaths.ManifestFile, usable);
+        return new SyncService(settings, auth, graph, file, SyncPaths.ManifestFile, usable, restored: restored);
     }
 
     /// <summary>docs/sync.md, copied next to the exe by scripts/Build-Setup.ps1. Null when it is not there (a dev build).</summary>

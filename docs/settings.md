@@ -14,6 +14,12 @@ Slender.Settings.exe ◀──watches── %LOCALAPPDATA%\Slender\status.json �
 - **Launching.** Tray menu "Settings…" runs `SettingsLauncher`: if the named event `Local\Slender.Settings.Show` exists, it is signalled and the open window comes to the front; otherwise `Slender.Settings.exe` next to the tray is started (in a dev tree, the Settings project output is found as a fallback). Settings is single-instance through the mutex `Local\Slender.Settings`. Ship both apps in one folder.
 - **Window state** (size, last device, last app) is kept in `%LOCALAPPDATA%\Slender\settings-ui.json`, not in config.json.
 
+## Firmware page check (General, Firmware)
+
+"Check Logitech's page for new firmware" (`checkFirmwarePage` in config.json) is off by default, for the MX Master 4 only. While it is on and an MX Master 4 is known, the tray asks for Logitech's release notes page on support.logi.com once a week at a random time (the first time within an hour). The request names Slender and its version and nothing about you, the PC or your devices; no sign-in, no cookies. From the page it keeps the newest version, its release date and the time it looked, in `%LOCALAPPDATA%\Slender\firmware-page.json`. If the page refuses or checks for a robot, it does not ask again for a month.
+
+When that version is newer than the mouse's, one balloon says so; clicking it opens this section. Nothing is installed by itself. If the page can't be read, or its newest release is over a year old, the line says "Couldn't check since" a date: use Release notes.
+
 ## Assets: the device pictures ship with Slender
 
 The pictures are in `src/Slender.Settings/Assets/Devices` and copy beside the app: `mx-master-4.webp`, `ergo-k860.webp`, `wh64-headset.webp` and `wh64-base.webp`. `BuiltInPictures` declares each picture's pixel size and its hotspots. Nothing is copied from Logi Options+ or Yealink USB Connect, and there is no picture cache or refresh.

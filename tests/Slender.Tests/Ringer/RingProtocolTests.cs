@@ -58,4 +58,28 @@ public class RingProtocolTests
     [InlineData("!ring result answer maybe")]
     [InlineData("!ring result answer found now")]
     public void A_malformed_ring_result_line_is_ignored(string line) => Assert.Null(BuzzProtocol.Parse(line));
+
+    [Theory]
+    [InlineData("1.2.0", true, "!ring here 1.2.0 yes")]
+    [InlineData("1.2.0", false, "!ring here 1.2.0 no")]
+    [InlineData("123456789.12345", true, "!ring here 123456789.12345 yes")]
+    public void Here_lines_round_trip(string version, bool headset, string line)
+    {
+        var hello = new ExtensionHello(version, headset);
+        Assert.Equal(line, BuzzProtocol.RingHereLine(hello));
+        Assert.True(line.Length <= BuzzProtocol.MaxLineChars);
+        Assert.Equal(new BuzzRequest(null, null, Hello: hello), BuzzProtocol.Parse(line));
+    }
+
+    [Theory]
+    [InlineData("!ring here")]
+    [InlineData("!ring here 1.2.0")]
+    [InlineData("!ring here 1.2.0 maybe")]
+    [InlineData("!ring here 1.2.0 YES")]
+    [InlineData("!ring here yes 1.2.0")]
+    [InlineData("!ring here 1.2.0 yes now")]
+    [InlineData("!ring here  1.2.0 yes")]
+    [InlineData("!ring here 1.2.0-beta yes")]
+    [InlineData("!ring here 1234567890.12345 yes")]
+    public void A_malformed_here_line_is_ignored(string line) => Assert.Null(BuzzProtocol.Parse(line));
 }

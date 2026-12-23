@@ -25,6 +25,10 @@ public interface IRingerFiles
     void Copy(string source, string destination);
     /// <summary>Copies to a temporary name beside the destination, then moves it over in one step. Throws IOException when the destination is locked.</summary>
     void ReplaceAtomically(string source, string destination);
+    /// <summary>Like <see cref="WriteAllText"/>, but the file is replaced whole in one step. Throws IOException when it is locked.</summary>
+    void ReplaceTextAtomically(string path, string text);
+    /// <summary>Deletes one file; a missing file is fine.</summary>
+    void DeleteFile(string path);
     /// <summary>File names (not paths) directly inside the folder; empty when it is missing.</summary>
     IReadOnlyList<string> ListFiles(string directory);
     /// <summary>Deletes the folder and everything in it; a missing folder is fine.</summary>
@@ -37,13 +41,13 @@ public enum RingerInstallStatus { Done, InvalidOrigin, SourceMissing, Failed, No
 
 public sealed record RingerInstallResult(RingerInstallStatus Status, string Message);
 
-public enum RingerRefreshStatus { NotSetUp, SourceMissing, UpToDate, Refreshed, Deferred }
+public enum RingerRefreshStatus { NotSetUp, SourceMissing, UpToDate, Refreshed, Deferred, AddressUnreadable }
 
 /// <summary>
 /// Sets up and removes the 3CX ringer for the current user (docs/3cx-ringer.md): writes the extension folder (manifest with the 3CX
 /// origin filled in), copies the native host out of Slender's own updated install folder, writes the host manifest and points Edge's
 /// native-messaging key at it. Per user, no admin. Whatever value the key held before is saved first and put back by <see cref="Remove"/>.
-/// Nothing here runs unless the user presses the button (or the tray refreshes the host copy after an update).
+/// Nothing here runs unless the user presses the button (or the tray renews the host copy and extension files after an update).
 /// </summary>
 public sealed class RingerInstaller
 {
@@ -158,6 +162,86 @@ public sealed class RingerInstaller
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return RingerRefreshStatus.Deferred; }
     }
 
+    /// <summary>
+    /// After a Slender update: when set up and the shipped extension differs from the copy Edge loads, renews the files, keeping the 3CX
+    /// address the installed manifest already has. Each file is replaced whole and the manifest last, so a run that stops half-way keeps the
+    /// address and is finished at the next start. Without a readable address nothing is touched. Never touches the registry.
+    /// </summary>
+    public RingerRefreshStatus RefreshExtension()
+    {
+        try
+        {
+            if (!IsSetUp()) return RingerRefreshStatus.NotSetUp;
+            var shipped = _files.ListFiles(_sourceExtension);
+            if (!shipped.Contains("manifest.json")) return RingerRefreshStatus.SourceMissing;
+            string manifestPath = Path.Combine(ExtensionDirectory, "manifest.json");
+            string? installed = _files.ReadAllText(manifestPath);
+            if (OriginFromManifest(installed) is not { } origin) return RingerRefreshStatus.AddressUnreadable;
+            string manifest = WithOrigin(_files.ReadAllText(Path.Combine(_sourceExtension, "manifest.json")) ?? string.Empty, origin);
+
+            bool changed = false;
+            foreach (string name in shipped.Where(n => n != "manifest.json"))
+            {
+                string from = Path.Combine(_sourceExtension, name), to = Path.Combine(ExtensionDirectory, name);
+                if (_files.ReadAllText(to) == _files.ReadAllText(from)) continue;
+                _files.ReplaceAtomically(from, to);
+                changed = true;
+            }
+
+            if (manifest != installed)
+            {
+                _files.ReplaceTextAtomically(manifestPath, manifest);
+                changed = true;
+            }
+
+            // Only after the new manifest is in: the old one may still name these.
+            foreach (string name in _files.ListFiles(ExtensionDirectory).Where(n => !shipped.Contains(n)))
+            {
+                _files.DeleteFile(Path.Combine(ExtensionDirectory, name));
+                changed = true;
+            }
+
+            return changed ? RingerRefreshStatus.Refreshed : RingerRefreshStatus.UpToDate;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return RingerRefreshStatus.Deferred; }
+    }
+
+    /// <summary>The "version" of the extension that ships with this Slender, or null when it can't be read.</summary>
+    public string? ShippedExtensionVersion()
+    {
+        try
+        {
+            if (_files.ReadAllText(Path.Combine(_sourceExtension, "manifest.json")) is not { } text) return null;
+            using var doc = JsonDocument.Parse(text);
+            return doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("version", out var v)
+                && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+        }
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    /// <summary>The one 3CX address every content script of an installed manifest matches; null when there is none, or more than one.</summary>
+    private static string? OriginFromManifest(string? manifestJson)
+    {
+        if (manifestJson is null) return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(manifestJson);
+            string? found = null;
+            foreach (var script in doc.RootElement.GetProperty("content_scripts").EnumerateArray())
+            {
+                foreach (var match in script.GetProperty("matches").EnumerateArray())
+                {
+                    if (match.GetString() is not { } pattern || !pattern.EndsWith("/*", StringComparison.Ordinal)
+                        || RingerOrigin.Normalize(pattern[..^2]) is not { } origin || (found is not null && found != origin)) return null;
+                    found = origin;
+                }
+            }
+
+            return found;
+        }
+        catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException) { return null; }
+    }
+
     /// <summary>The ID Edge gives the unpacked extension, from the key in the shipped manifest.</summary>
     public string ExtensionId() => ExtensionIdFromManifest(_files.ReadAllText(Path.Combine(_sourceExtension, "manifest.json")) ?? string.Empty);
 
@@ -270,6 +354,23 @@ public sealed class FileSystemRingerFiles : IRingerFiles
             throw;
         }
     }
+
+    public void ReplaceTextAtomically(string path, string text)
+    {
+        string temp = path + ".new";
+        try
+        {
+            WriteAllText(temp, text);
+            File.Move(temp, path, overwrite: true);
+        }
+        catch
+        {
+            try { File.Delete(temp); } catch (Exception) { }
+            throw;
+        }
+    }
+
+    public void DeleteFile(string path) => File.Delete(path);
 
     public IReadOnlyList<string> ListFiles(string directory) =>
         Directory.Exists(directory) ? [.. Directory.EnumerateFiles(directory).Select(f => Path.GetFileName(f))] : [];

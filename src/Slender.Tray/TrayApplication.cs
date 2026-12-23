@@ -17,7 +17,7 @@ namespace Slender.Tray;
 public sealed class TrayApplication : IDisposable
 {
     private const uint WM_TRAY = Win32.WM_APP + 1, WM_POST = Win32.WM_APP + 2;
-    private const nuint TimerBattery = 1, TimerKeyboard = 2, TimerGuard = 3, TimerWatchdog = 4, TimerLockKeys = 5, TimerBadge = 6;
+    private const nuint TimerBattery = 1, TimerKeyboard = 2, TimerGuard = 3, TimerWatchdog = 4, TimerLockKeys = 5, TimerBadge = 6, TimerConfigNotice = 7;
     private const uint CmdHaptics = 3, CmdLaunch = 4, CmdSettings = 5, CmdQuit = 6, CmdUpdateApply = 7, CmdUpdateCheck = 8, CmdHeadsetMute = 9,
         CmdBudsNoiseBase = 20, CmdBudsFind = 30, CmdBudsSettings = 31;
     private const string WindowClass = UpdateMessages.TrayWindowClass;
@@ -26,6 +26,7 @@ public sealed class TrayApplication : IDisposable
     private static readonly uint KeyboardBatteryIntervalMs = (uint)TimeSpan.FromMinutes(10).TotalMilliseconds;
     private const uint LockKeyPollMs = 250;
     private const int VkCapital = 0x14, VkNumLock = 0x90;
+    private const uint ConfigNoticeDelayMs = 30_000;
     private static readonly uint GuardIntervalMs = (uint)OptionsPlusGuard.PollInterval.TotalMilliseconds;
 
     // The window procedure is a static unmanaged callback; there is exactly one tray window per process.
@@ -60,6 +61,7 @@ public sealed class TrayApplication : IDisposable
     private Slender.Hidpp.DpiCapabilities? _dpiCaps; // what the engine read from the sensor this connection
     private DateTimeOffset? _lastRing;                // the last 3CX ring-start (docs/3cx-ringer.md), kept in status.json for Settings
     private string? _lastRingSource;
+    private (DateTimeOffset At, string Version, bool Headset)? _extension; // the 3CX extension's last "here", for Settings
     private MouseValues? _mouseValues;
     private readonly FirmwareTracker _mouseFirmware, _keyboardFirmware; // the version is kept across disconnects
     private readonly FirmwareUpdateStore? _firmwareUpdate; // read only: Settings writes it
@@ -71,13 +73,17 @@ public sealed class TrayApplication : IDisposable
     private string _tip = "Slender";
     private bool _paused;
     private StartNotices _notices;
+    private ConfigNotice? _configNotice; // config.json was moved aside: one balloon, waiting for the icon
+    private (bool On, int? Channel, long At)? _fnLockWaiting; // read from the keyboard while newer settings waited to be taken up
+    private bool _lookingForUpdate; // the firmware balloon may be next: a config balloon now would be replaced by it
     private bool _disposed;
     private string _statusText = string.Empty;
     private string _keyboardText = string.Empty;
     private string _headsetText = string.Empty;
     private Slender.Engine.Devices.DevicePresence? _budsPresence;
     private UpdateCoordinator? _updates;
-    private bool _readyBalloonShown;
+    private bool _readyBalloonShown, _pageBalloonShown;
+    private readonly FirmwarePageLook? _pageLook; // the weekly look at Logitech's firmware page; does nothing until switched on
     private readonly LockKeyIndicatorState _lockKeys = new();
 
     public unsafe TrayApplication(IConfigStore store, ILogiMouse? mouse, StartupRegistration? startup = null, IForegroundApp? foreground = null, ILog? log = null, ILogiKeyboard? keyboard = null, OptionsPlusGuard? guard = null, MemoryWatchdog? watchdog = null, string? statusPath = null, SlenderConfig? config = null)
@@ -97,6 +103,14 @@ public sealed class TrayApplication : IDisposable
             firmwareHistory, Post, () => _status!.Changed(), _log);
         _keyboardFirmware = new FirmwareTracker("ergo-k860", ct => _keyboard?.GetFirmwareVersionAsync(ct) ?? Task.FromResult<string?>(null),
             firmwareHistory, Post, () => _status!.Changed(), _log);
+        if (stateDirectory is not null)
+        {
+            string version = typeof(TrayApplication).Assembly.GetName().Version?.ToString(3) ?? "0";
+            _pageLook = new FirmwarePageLook(new FirmwarePageStore(stateDirectory, _log), () => new FirmwarePageClient(version),
+                Post, () => _status!.Changed(), TellFirmwarePage, () => _config!.CheckFirmwarePage, MayLookForFirmware,
+                () => _mouseFirmware.Info?.Version, () => _iconAdded, _log);
+        }
+
         _status = new StatusPublisher(
             () => new StatusSnapshot(
                 _connected, _battery?.Percent, _battery?.Charging ?? false, _foreground?.ProcessName,
@@ -105,7 +119,9 @@ public sealed class TrayApplication : IDisposable
                 _mouseFirmware.Info, _keyboardFirmware.Info, WheelModeText(_mouse?.WheelMode ?? WheelMode.Unknown),
                 ToHostStates(_mouse?.Hosts), ToHostStates(_keyboard?.Hosts),
                 _mouseEstimate?.Text, _keyboardEstimate?.Text, _dpiCaps, DeviceList?.Invoke(), _lastRing, _lastRingSource, HeadsetInfo?.Invoke(),
-                StatusPublisher.ChargeText(_battery), StatusPublisher.ChargeText(_keyboardBattery), Buds: BudsInfo?.Invoke()),
+                StatusPublisher.ChargeText(_battery), StatusPublisher.ChargeText(_keyboardBattery), Buds: BudsInfo?.Invoke(),
+                RingExtensionSeen: _extension?.At, RingExtensionVersion: _extension?.Version, RingExtensionHeadset: _extension?.Headset,
+                FirmwarePage: _pageLook?.Status),
             path: statusPath,
             log: log);
         _startup = startup ?? StartupRegistration.ForCurrentProcess();
@@ -213,6 +229,12 @@ public sealed class TrayApplication : IDisposable
             _watcher = new ConfigFileWatcher(json);
             _watcher.Changed += OnConfigFileChanged;
             _watcher.PutAside += (_, _) => Post(() => ApplyChange(_config));
+            _watcher.Noticed += (_, _) => Post(() =>
+            {
+                _configNotice = json.TakeNotice() ?? _configNotice;
+                ShowDueNotice();
+            });
+            _configNotice = json.TakeNotice(); // moved aside by the load at start
         }
 
         CheckForUnfinishedFirmwareUpdate(); // before the guard: its notice takes the place of the pause balloon
@@ -224,10 +246,10 @@ public sealed class TrayApplication : IDisposable
         {
             StartTimer(TimerGuard, GuardIntervalMs); // for the life of the tray: Options+ can start at any time
         }
-        if (_watchdog is not null)
-        {
-            Win32.SetTimer(_hwnd, TimerWatchdog, (uint)MemoryWatchdog.Interval.TotalMilliseconds, 0);
-        }
+        // Always: the memory watchdog and the firmware page look share this one tick.
+        Win32.SetTimer(_hwnd, TimerWatchdog, (uint)MemoryWatchdog.Interval.TotalMilliseconds, 0);
+        ConfigChanged += (_, _) => _pageLook?.Tick(_lifetime.Token); // the switch takes effect at once
+        _pageLook?.Tick(_lifetime.Token); // reads the record for Settings; the device list is not there yet, so nothing is asked
     }
 
     /// <summary>Raised on the UI thread after every successful save.</summary>
@@ -262,6 +284,16 @@ public sealed class TrayApplication : IDisposable
     {
         _lastRing = at;
         _lastRingSource = source;
+        if (publish) _status.Changed();
+    });
+
+    /// <summary>
+    /// The 3CX extension said it is on a page: kept for status.json, and nothing else happens. Pass publish false to seed the value read
+    /// from the previous run. Safe from any thread.
+    /// </summary>
+    public void NoteExtensionSeen(DateTimeOffset at, ExtensionHello hello, bool publish = true) => Post(() =>
+    {
+        _extension = (at, hello.Version, hello.Headset);
         if (publish) _status.Changed();
     });
 
@@ -326,6 +358,17 @@ public sealed class TrayApplication : IDisposable
         ShowBalloon("Slender", text, warning: false);
         _readyBalloonShown = kind == UpdateNoticeKind.Ready; // after ShowBalloon, which clears it
     });
+
+    /// <summary>An MX Master 4 is known, connected or not, and Slender has not let go of it for Options+ or a firmware update.</summary>
+    private bool MayLookForFirmware() =>
+        PresenceOf(DeviceList?.Invoke(), Slender.Engine.Devices.DeviceCatalog.MxMaster4) is not (null or Slender.Engine.Devices.DevicePresence.Hidden)
+        && !_paused && !(_firmwareUpdate is { } update && File.Exists(update.Path));
+
+    private void TellFirmwarePage(FirmwarePageNews news)
+    {
+        ShowBalloon(TrayText.FirmwarePageTitle, TrayText.FirmwarePageBalloon(news), warning: false);
+        _pageBalloonShown = true; // after ShowBalloon, which clears it
+    }
 
     /// <summary>Removes the tray icon right before an update restarts the process, so no ghost icon is left behind.</summary>
     public void PrepareForUpdateRestart() => RemoveIcon();
@@ -398,6 +441,7 @@ public sealed class TrayApplication : IDisposable
             Win32.KillTimer(h, TimerWatchdog);
             Win32.KillTimer(h, TimerLockKeys);
             Win32.KillTimer(h, TimerBadge);
+            Win32.KillTimer(h, TimerConfigNotice);
             _hwnd = 0;
             Win32.DestroyWindow(h);
             fixed (char* cls = WindowClass)
@@ -477,6 +521,11 @@ public sealed class TrayApplication : IDisposable
                     {
                         _readyBalloonShown = false;
                         _ = _updates?.ApplyAsync();
+                    }
+                    else if (_pageBalloonShown)
+                    {
+                        _pageBalloonShown = false;
+                        OpenSettings(popover: false, FirmwarePage.SettingsTarget);
                     }
 
                     break;
@@ -614,6 +663,10 @@ public sealed class TrayApplication : IDisposable
             case TimerGuard:
                 EvaluateGuard();
                 break;
+            case TimerConfigNotice:
+                StopTimer(TimerConfigNotice);
+                ShowDueNotice();
+                break;
             case TimerLockKeys:
                 PollLockKeys();
                 break;
@@ -629,6 +682,10 @@ public sealed class TrayApplication : IDisposable
                 {
                     RestartRequested = true;
                     Win32.PostQuitMessage(0);
+                }
+                else
+                {
+                    _pageLook?.Tick(_lifetime.Token);
                 }
 
                 break;
@@ -716,7 +773,7 @@ public sealed class TrayApplication : IDisposable
 
     private unsafe void ShowBalloon(string title, string text, bool warning = true)
     {
-        _readyBalloonShown = false; // a click now belongs to this balloon, not an earlier "ready" one
+        _readyBalloonShown = _pageBalloonShown = false; // a click now belongs to this balloon, not an earlier one
         if (!_iconAdded || _hwnd == 0)
         {
             return;
@@ -895,6 +952,13 @@ public sealed class TrayApplication : IDisposable
     {
         _watcher?.Taken();
         _config = config;
+        if (_fnLockWaiting is { } fn)
+        {
+            _fnLockWaiting = null;
+            // Pressed just before: it goes on top of the new settings, before they reach the keyboard. An older one is out of date.
+            if (Environment.TickCount64 - fn.At < 5000) MirrorKeyboardFnLock(fn.On, fn.Channel);
+        }
+
         RefreshBadge();
         SyncLockKeyPolling();
         SyncStartup();
@@ -1122,6 +1186,15 @@ public sealed class TrayApplication : IDisposable
         if (_notices.Take(_iconAdded, () => _firmwareUpdate is { } update && File.Exists(update.Path)) is { } notice)
         {
             ShowBalloon(notice.Title, notice.Text); // a click on it does nothing
+            if (_configNotice is not null)
+            {
+                StartTimer(TimerConfigNotice, ConfigNoticeDelayMs); // a second balloon now would replace this one
+            }
+        }
+        else if (_iconAdded && !_lookingForUpdate && _configNotice is { } moved)
+        {
+            _configNotice = null;
+            ShowBalloon(TrayText.ConfigNoticeTitle, moved.Message);
         }
     }
 
@@ -1130,6 +1203,7 @@ public sealed class TrayApplication : IDisposable
     {
         if (_firmwareUpdate is not { } store) return;
         _notices.CheckBegun();
+        _lookingForUpdate = true;
         _ = Task.Run(() =>
         {
             bool unfinished = false;
@@ -1144,6 +1218,7 @@ public sealed class TrayApplication : IDisposable
 
             Post(() =>
             {
+                _lookingForUpdate = false;
                 _notices.CheckEnded(unfinished); // always, or no pause balloon would ever show
                 ShowDueNotice();
             });
@@ -1183,7 +1258,7 @@ public sealed class TrayApplication : IDisposable
                 // Remember the first force reading: the safe band for the Sense Panel slider is built on it.
                 if (baseline is { } b && _config.Pointer.SensePanelBaseline is null)
                 {
-                    ApplyChange(_config with { Pointer = _config.Pointer with { SensePanelBaseline = b } });
+                    ApplyOwn(_config with { Pointer = _config.Pointer with { SensePanelBaseline = b } });
                 }
 
                 _status.Changed();
@@ -1437,22 +1512,41 @@ public sealed class TrayApplication : IDisposable
     /// </summary>
     public void MirrorKeyboardFnLock(bool on, int? channel)
     {
+        if (_watcher is { } watcher && !watcher.RunsOnFile())
+        {
+            _fnLockWaiting = (on, channel, Environment.TickCount64);
+            return;
+        }
+
+        _fnLockWaiting = null;
         var kb = _config.Keyboard;
         var next = kb with { FnLock = on };
         // The channel the keyboard is on keeps the same value, so a later start or channel edit never writes the old one back.
         if (channel is int c && c < kb.FnLockChannels.Count && kb.FnLockChannels[c] is not null) next = next.WithChannel(c, on);
         if (next == kb) return;
         _log.Info($"keyboard Fn lock is {(on ? "on" : "off")}{(channel is int n ? $" on channel {n + 1}" : "")}; saved");
-        ApplyChange(_config with { Keyboard = next });
+        ApplyOwn(_config with { Keyboard = next });
     }
 
     /// <summary>Saves through the store, then raises ConfigChanged. Returns false on a failed save.</summary>
-    private bool ApplyChange(SlenderConfig next)
+    private bool ApplyChange(SlenderConfig next) => Apply(next, own: false);
+
+    /// <summary>As ApplyChange, for a value read from a device: not an edit by the user, so sync does not take it for one.</summary>
+    private bool ApplyOwn(SlenderConfig next) => Apply(next, own: true);
+
+    private bool Apply(SlenderConfig next, bool own)
     {
+        if (own && _watcher is { } watcher && !watcher.RunsOnFile())
+        {
+            _log.Info("a value read from a device was not saved: newer settings are waiting");
+            return false;
+        }
+
         bool saved = false;
         try
         {
-            _store.Save(next);
+            if (own && _store is JsonConfigStore json) json.SaveOwn(next);
+            else _store.Save(next);
             _watcher?.NoteOwnWrite();
             saved = true;
         }

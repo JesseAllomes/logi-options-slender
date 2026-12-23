@@ -13,6 +13,8 @@ It is off until you set it up, and while it is not ringing nothing of it runs: n
 3. The host passes it to the running Slender tray over the local buzz pipe (`!ring start hid`, `!ring stop notification`, see `docs/buzz.md`) and exits.
 4. The tray plays the ringer cue until the ring ends. Ordinary buzzes are dropped while it rings, so nothing cuts it. A second start while ringing changes nothing.
 
+Once each time a 3CX page loads, the extension also says it is there: its version, and whether Edge has already given the page a headset that can ring (the host sends `!ring here 1.2.0 yes` or `no`). It never asks for a headset, and this never starts or stops a ring. The 3CX tab shows it as "Edge extension: last seen ...", says when to reload the extension in Edge, and says when the page has no headset that can ring.
+
 ## What starts the buzz
 
 The 3CX tab has a "Buzz the mouse when a call rings" choice:
@@ -42,7 +44,7 @@ How the command gets from Slender to the extension: the native host is still one
 
 A port kept open with `connectNative` was the alternative. It would give instant delivery, but it keeps a host process alive for the whole ring and the host would still have to poll the pipe itself, so a once-a-second poll is simpler and fails more safely.
 
-The extension version is now 1.1.0. After updating Slender, press **Set up** again and reload the extension in `edge://extensions` so Edge picks up the new files.
+The extension version is now 1.2.0. An update of Slender renews the extension files by itself when Slender next starts and keeps your address, so **Set up** is not needed again. Edge only picks the new files up after you reload the extension in `edge://extensions` (then reload the 3CX tab).
 
 ## Ring sound
 
@@ -56,7 +58,7 @@ How it plays: the tray starts one thread only while a sound plays. It opens the 
 
 ## Privacy
 
-No call data leaves the page. The extension never reads or sends caller names, numbers, titles or any page content. The only things it sends are "started", "stopped", the signal name, a poll, and whether the Answer/Decline click found its button. It reads only the labels of the page's buttons to find those two. It has one permission (`nativeMessaging`), runs only on the one address you give, and has no storage and no network access. Slender keeps the time and signal of the last ring start in `status.json` so Settings can show it. Its log has one line at the start and one at the end of a ring (which signal, how long, why it ended), with no numbers or names.
+No call data leaves the page. The extension never reads or sends caller names, numbers, titles or any page content. The only things it sends are "started", "stopped", the signal name, a poll, whether the Answer/Decline click found its button, and once per page load `{"event":"here","version":"1.2.0","headset":true}`: the extension's own version and a yes or no, with nothing about the page or the headset. It reads only the labels of the page's buttons to find those two. It has one permission (`nativeMessaging`), runs only on the one address you give, and has no storage and no network access. Slender keeps the time and signal of the last ring start, and the time, version and yes or no of the last "here", in `status.json` so Settings can show them. Its log has one line at the start and one at the end of a ring (which signal, how long, why it ended), with no numbers or names.
 
 ## Set up
 

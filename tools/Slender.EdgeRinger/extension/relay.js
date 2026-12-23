@@ -1,4 +1,4 @@
-// Isolated world: passes main.js's window messages to the service worker, and while this tab's call rings polls it once a second for an
+// Isolated world: passes main.js's window messages to the service worker (its once-per-load "here" gets the version added), and while this tab's call rings polls it once a second for an
 // answer/reject command (docs/3cx-ringer.md). Only this page's own messages of our type are relayed. Nothing runs between rings: the poll
 // timer exists only from a ring start until the ring stops, a command arrives, Slender says it is not listening, or 95 s.
 (() => {
@@ -6,6 +6,7 @@
   const POLL_MS = 1000, MAX_POLL_MS = 95000;
   const active = { hid: false, notification: false };
   let timer = null, since = 0, busy = false, finished = false; // finished: this ring is settled, no more polls until the ring has stopped
+  let told = false; // "here" goes once per page load
 
   const ringing = () => active.hid || active.notification;
 
@@ -41,7 +42,15 @@
 
   window.addEventListener('message', (e) => {
     if (e.source !== window || !e.data || e.data.type !== TYPE) return;
-    const { event, source } = e.data;
+    const { event, source, headset } = e.data;
+    if (event === 'here') {
+      if (told || typeof headset !== 'boolean') return;
+      told = true;
+      try {
+        chrome.runtime.sendMessage({ event, version: chrome.runtime.getManifest().version, headset }).catch(() => { /* service worker unavailable */ });
+      } catch { /* the extension was reloaded under this tab */ }
+      return;
+    }
     if ((event !== 'ring-start' && event !== 'ring-stop') || (source !== 'hid' && source !== 'notification')) return;
     active[source] = event === 'ring-start';
     chrome.runtime.sendMessage({ event, source }).catch(() => { /* service worker unavailable */ });

@@ -14,14 +14,17 @@ public enum CallRingSource { Base, Extension, Either }
 /// <summary>A call started ringing (Start) or stopped, as reported by the Edge extension through the native host.</summary>
 public readonly record struct RingSignal(bool Start, RingerSignalSource Source);
 
-/// <summary>What one line on the buzz pipe asks for: a named alert (null = no name), a test of an explicit cue, or a ring signal.</summary>
-public sealed record BuzzRequest(string? Name, HapticCue? TestCue, RingSignal? Ring = null, RingResult? RingResult = null);
+/// <summary>The Edge extension saying a 3CX page loaded: its version, and whether the page may use a headset that can ring. Starts nothing.</summary>
+public readonly record struct ExtensionHello(string Version, bool Headset);
+
+/// <summary>What one line on the buzz pipe asks for: a named alert (null = no name), a test of an explicit cue, a ring signal, or a note from the extension.</summary>
+public sealed record BuzzRequest(string? Name, HapticCue? TestCue, RingSignal? Ring = null, RingResult? RingResult = null, ExtensionHello? Hello = null);
 
 /// <summary>
 /// The local buzz pipe (<c>\\.\pipe\Slender.Buzz</c>, current user only, never a network port). A client writes one line: an
 /// alert name, or nothing. Settings' Test button writes "!test pattern pulses spacingMs strength|- [repeats repeatGapMs]" to hear a cue as shown.
 /// The 3CX ringer's native host writes "!ring start|stop hid|notification", and "!ring result answer|reject found|missing" once the extension
-/// has tried to click the 3CX control.
+/// has tried to click the 3CX control, and "!ring here 1.2.0 yes|no" when a 3CX page has loaded (extension version, headset that can ring).
 /// </summary>
 public static class BuzzProtocol
 {
@@ -57,8 +60,18 @@ public static class BuzzProtocol
     public static string RingResultLine(RingResult result) =>
         $"{RingPrefix}result {(result.Command == RingCommand.Answer ? "answer" : "reject")} {(result.Found ? "found" : "missing")}";
 
+    /// <summary>"!ring here 1.2.0 yes".</summary>
+    public static string RingHereLine(ExtensionHello hello) => $"{RingPrefix}here {hello.Version} {(hello.Headset ? "yes" : "no")}";
+
+    /// <summary>An extension version as the pipe and the native host accept it: digits and dots, at most 15 characters.</summary>
+    public static bool IsExtensionVersion(string version) =>
+        version.Length is > 0 and <= 15 && version.All(c => char.IsAsciiDigit(c) || c == '.');
+
     private static BuzzRequest? ParseRing(string rest)
     {
+        if (rest.Split(' ') is ["here", var version, var answer]) // exactly one space apart, as RingHereLine writes it
+            return IsExtensionVersion(version) && answer is "yes" or "no"
+                ? new BuzzRequest(null, null, Hello: new ExtensionHello(version, answer == "yes")) : null;
         var parts = rest.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         if (parts.Length == 3 && parts[0] == "result")
         {

@@ -84,6 +84,17 @@ public static class NativeMessage
         };
     }
 
+    /// <summary>
+    /// The once-per-page-load {"event":"here","version":"1.2.0","headset":true|false}. Null for anything else, including extra properties
+    /// and a version that is not digits and dots.
+    /// </summary>
+    public static ExtensionHello? ParseHello(ReadOnlySpan<byte> json) =>
+        ReadFields(json) is { Count: 3 } f
+        && f.GetValueOrDefault("event") as string == "here"
+        && f.GetValueOrDefault("version") is string version && BuzzProtocol.IsExtensionVersion(version)
+        && f.GetValueOrDefault("headset") is bool headset
+            ? new ExtensionHello(version, headset) : null;
+
     /// <summary>A flat object of text and true/false values; null for bad JSON, any other value type or a repeated name.</summary>
     private static Dictionary<string, object>? ReadFields(ReadOnlySpan<byte> json)
     {

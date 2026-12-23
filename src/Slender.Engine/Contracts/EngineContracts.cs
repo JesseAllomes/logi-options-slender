@@ -549,6 +549,9 @@ public sealed record SlenderConfig(
     public YealinkSettings Yealink { get; init; } = new();
     public RingAppearance Ring { get; init; } = new();
 
+    /// <summary>The weekly look at Logitech's MX Master 4 firmware page; off until the user turns it on.</summary>
+    public bool CheckFirmwarePage { get; init; }
+
     /// <summary>The macro library: <see cref="ActionSpec.Macro"/> refers to an entry by id.</summary>
     public IReadOnlyList<Slender.Engine.Macros.MacroDef> Macros { get; init; } = [];
 
@@ -696,11 +699,18 @@ public sealed record HeadsetSetting(string Group, string Label, string Value, st
 public sealed record HostState(int Index, string? Name, bool Paired, bool Current);
 
 /// <summary>
+/// What the weekly look at Logitech's firmware page last found: when it was read and the newest release on it, and since when
+/// looks have failed. Null in status.json while the switch is off.
+/// </summary>
+public sealed record FirmwarePageStatus(DateTimeOffset? LastRead, string? Version, DateOnly? ReleasedOn, DateTimeOffset? FailingSince);
+
+/// <summary>
 /// Written by the tray to %LOCALAPPDATA%\Slender\status.json whenever it changes (atomic replace); read by the settings app.
 /// Device ids: "mx-master-4", "ergo-k860". The update fields are null/false when the tray has no update information
 /// (older tray, or not an installed copy): CurrentVersion is the running version, AvailableVersion a newer one that was
 /// found (downloading until UpdateReady), UpdateReady true once it is downloaded and "Restart and update" will apply it.
 /// PausedForOptionsPlus is true once the tray has really let go of the devices for Options+; OptionsPlusRunning only says it is there.
+/// The RingExtension fields are what the Edge extension last said when a 3CX page loaded; null until it has (or from an older tray).
 /// </summary>
 public sealed record SlenderStatus(
     IReadOnlyList<DeviceState> Devices,
@@ -712,7 +722,11 @@ public sealed record SlenderStatus(
     bool UpdateReady = false,
     DateTimeOffset? LastRingSignal = null,
     string? LastRingSource = null,
-    bool PausedForOptionsPlus = false);
+    bool PausedForOptionsPlus = false,
+    DateTimeOffset? RingExtensionSeen = null,
+    string? RingExtensionVersion = null,
+    bool? RingExtensionHeadset = null,
+    FirmwarePageStatus? FirmwarePage = null);
 
 /// <summary>
 /// How the settings app asks the tray to do update work: it posts these registered window messages (RegisterWindowMessage)

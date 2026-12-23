@@ -119,4 +119,73 @@ public sealed class BatteryHistoryTests : IDisposable
         Assert.Equal(BatteryEstimateKind.Estimate, h.Estimate("mouse").Kind);
         Assert.Equal(BatteryEstimateKind.NotEnoughData, h.Estimate("keyboard").Kind);
     }
+
+    private FileStream Hold() => new(Path_, FileMode.Open, FileAccess.Read, FileShare.None);
+
+    [Fact]
+    public void A_held_file_keeps_its_readings_and_the_new_ones_join_them_when_it_lets_go()
+    {
+        Create().Record("mouse", 80, false);
+        _now = _now.AddMinutes(10);
+        var h = Create();
+        using (Hold()) Assert.True(h.Record("mouse", 79, false));
+        _now = _now.AddMinutes(10);
+        Assert.True(h.Record("mouse", 78, false));
+        Assert.Equal([80, 79, 78], h.Samples("mouse").Select(s => s.Percent));
+        Assert.Equal([80, 79, 78], Create().Samples("mouse").Select(s => s.Percent));
+        Assert.Empty(Directory.GetFiles(_dir, "*.tmp"));
+    }
+
+    [Fact]
+    public void A_held_file_is_never_waited_for()
+    {
+        var h = Create();
+        h.Record("mouse", 80, false);
+        var unread = Create();
+        using (Hold())
+        {
+            var time = System.Diagnostics.Stopwatch.StartNew();
+            for (int i = 0; i < 20; i++)
+            {
+                _now = _now.AddMinutes(2);
+                h.Record("mouse", 79 - i, false); // read already: the save is refused
+                unread.Record("mouse", 79 - i, false); // the read is refused
+            }
+
+            Assert.True(time.Elapsed < TimeSpan.FromSeconds(2.5), $"took {time.Elapsed}"); // retrying would take 6 s or more
+        }
+    }
+
+    [Fact]
+    public void A_refused_save_is_made_at_the_next_reading_even_one_that_is_not_kept()
+    {
+        var h = Create();
+        h.Record("mouse", 80, false);
+        _now = _now.AddMinutes(10);
+        using (Hold()) h.Record("mouse", 79, false);
+        _now = _now.AddSeconds(5);
+        Assert.False(h.Record("mouse", 79, false));
+        Assert.Equal([80, 79], Create().Samples("mouse").Select(s => s.Percent));
+        Assert.Empty(Directory.GetFiles(_dir, "*.tmp"));
+    }
+
+    [Fact]
+    public void A_merge_does_not_double_a_moment_and_still_drops_old_readings()
+    {
+        _now = _now.AddMilliseconds(700); // the file keeps whole seconds
+        var h = Create();
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(Path_, "");
+        using (Hold())
+        {
+            h.Record("keyboard", 40, false); // will be 70 days old at the merge
+            _now = _now.AddDays(70);
+            h.Record("mouse", 79, false);
+        }
+
+        long at = _now.ToUnixTimeSeconds(), before = _now.AddDays(-1).ToUnixTimeSeconds(), old = _now.AddDays(-61).ToUnixTimeSeconds();
+        File.WriteAllText(Path_, $"{{\"devices\":{{\"mouse\":[{{\"t\":{old},\"p\":90,\"c\":false}},{{\"t\":{before},\"p\":85,\"c\":false}},{{\"t\":{at},\"p\":79,\"c\":false}}]}}}}");
+        Assert.Equal([85, 79], h.Samples("mouse").Select(s => s.Percent));
+        Assert.Empty(h.Samples("keyboard"));
+    }
 }

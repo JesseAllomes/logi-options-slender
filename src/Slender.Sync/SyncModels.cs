@@ -91,6 +91,19 @@ public interface IConfigFile
     void Write(byte[] content);
 }
 
+/// <summary>
+/// The mark left when config.json was put back from the last good copy (or started from defaults): until sync has compared it with
+/// the cloud, that file is not a normal local change.
+/// </summary>
+public interface IRestoredMark
+{
+    /// <summary>Null when there is no mark; otherwise hashes, one per line, of what was put back and what Slender saved by itself since. Anything else means unknown.</summary>
+    string? Read();
+
+    /// <summary>Removes the mark, unless it has been written anew since <paramref name="seen"/> was read.</summary>
+    void Clear(string seen);
+}
+
 /// <summary>What the last sync left behind, stored in %LOCALAPPDATA%\Slender\sync.json.</summary>
 public sealed class SyncManifest
 {

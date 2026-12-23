@@ -53,4 +53,22 @@ public class RingerTextTests
         for (int i = 0; i < 4; i++) Assert.Equal(i, RingerText.RingButtonIndex(RingerText.RingButtonAt(i)));
         Assert.Equal(0, RingerText.RingButtonIndex(0xC3)); // a stored id that is not a choice shows as Off
     }
+
+    private const string Reload = "Reload it in Edge: edge://extensions, Reload, then reload the 3CX tab.";
+    private const string NoHeadset = "Edge hasn't given the 3CX page a headset that can ring, so from that page only notifications can start the buzz.";
+
+    [Fact]
+    public void The_extension_line_says_when_it_was_seen_and_what_to_do()
+    {
+        var at = new DateTimeOffset(2026, 12, 23, 3, 5, 0, TimeSpan.Zero);
+        string seen = $"Edge extension: last seen {at.ToLocalTime().ToString("d MMM, h:mm tt", CultureInfo.InvariantCulture)} (version 1.2.0)";
+
+        Assert.Equal("Edge extension: not seen yet. Reload the 3CX tab; if this stays, reload the extension in edge://extensions first.",
+            RingerText.Extension(null, null, null, "1.2.0"));
+        Assert.Equal(seen, RingerText.Extension(at, "1.2.0", true, "1.2.0"));
+        Assert.Equal(seen, RingerText.Extension(at, "1.2.0", null, null));
+        Assert.Equal(seen + "\n" + Reload, RingerText.Extension(at, "1.2.0", true, "1.3.0"));
+        Assert.Equal(seen + "\n" + NoHeadset, RingerText.Extension(at, "1.2.0", false, "1.2.0"));
+        Assert.Equal(seen + "\n" + Reload + "\n" + NoHeadset, RingerText.Extension(at, "1.2.0", false, "1.3.0"));
+    }
 }
